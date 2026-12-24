@@ -263,10 +263,23 @@ extern void sub_000FDBC0_gen(void);
 void sub_000FDBC0(void);
 extern void sub_0020A240_gen(void);         /* play_test.inc */
 void sub_0020A240(void);
+extern void sub_000710E0_gen(void);         /* sync_test.inc */
+void sub_000710E0(void);
+extern void sub_00070920_gen(void);
+void sub_00070920(void);
+extern void sub_00070950_gen(void);
+void sub_00070950(void);
+extern void sub_00070970_gen(void);
+void sub_00070970(void);
+extern void sub_00048B50_gen(void);
+void sub_00048B50(void);
+extern void sub_00048BE0_gen(void);
+void sub_00048BE0(void);
 #include "light_cube.inc"
 #include "play_book.inc"
 #include "create_plays.inc"
 #include "play_test.inc"
+#include "sync_test.inc"
 
 static double s_game_wait_ms;              /* game thread, this frame */
 static double s_gpu_span_ms, s_gpu_clear_ms, s_gpu_idle_ms, s_gpu_other_ms;

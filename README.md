@@ -111,6 +111,7 @@ cut short: leave saving screens first. `--no-launcher` skips it; scripted runs (
 - `src/launcher.cpp`, `src/play_designer.inc`, `src/play_library.hpp`, `src/play_book.inc`: the launcher, the play
   designer, the playbook files, the exchange in the game.
 - `src/create_plays.inc`: CREATE PLAYS in the game's own menu.
+- `src/sync_test.inc`: records and replays a match (Sync test).
 - `src/prof.c`: the `NFL_PROF` sampling profiler.
 - `src/gfx_d3d11.c`: the executor's back end (window, render targets per colour address,
   texture cache keyed by a hash of the guest bytes + palette, cube maps, states). The
@@ -134,6 +135,8 @@ console: see Memory below).
   stopped the game's update thread (0x359B0) while it held locks (deadlock); a resume
   that came before a worker's self-suspend was lost (device worker 0x4D810 never
   finished its first request). Threads park at kernel calls; an early resume is kept.
+- `recomp_types.h` (2026-12-24): RCPSS / RSQRTSS (and packed) are the exact quotient instead of the host's approximation,
+  which differs between Intel and AMD (see Sync test). `RECOMP_APPROX_RCP` = as before.
 - `kernel_bridge.c`: PsCreateSystemThreadEx honours CreateSuspended; suspension
   checkpoints around every kernel call; `g_bridge_thread_esp[]` (debug).
 - `nv2a_pb_exec.c`: software-method hook (`nv2a_pb_set_swmethod_hook`); inline-array
@@ -339,6 +342,29 @@ drawn play. EDIT THE PLAY and LIVE VIEW change between the two.
   takes any of them; a test needs the one shown. The game's own is kept as `sub_0020A240_gen` (`d3d_hle.c` names it for
   `--exclude-manual`, as with `sub_000FDBC0`).
 - Tests: `NFL_TRACE_PRACTICE=1` (states, calls, clocks), `NFL_DESIGNER_SHOTS=<first ms>:<step>:<count>:<path>%03d.bmp`.
+
+## Sync test (2026-12-24)
+
+Online both sides run the whole match and exchange the pads only, so the same pads must give the same match on every PC.
+`src/sync_test.inc` checks that (off unless asked for):
+
+- `NFL_SYNC_RECORD=<file>` writes every tick's pads and checksums (random numbers, play state, ball, players, clocks,
+  screens, play calls, teams); `NFL_SYNC_PLAY=<file>` plays them back and compares; `NFL_SYNC_TICKS=<n>` ends it;
+  `NFL_SYNC_TRACE=<a>:<b>` lists who draws random numbers, the waits and the match's settings in those ticks.
+- Use an empty `RECOMP_SAVE_DIR` for each run. The start-up movies are outside the ticks: skip them in a playback with
+  `NFL_PAD_TEST=6000:START:200,8000:START:200,...` (those presses do not reach the match).
+- As online: fixed ticks, an agreed seed for the match's generator (`0xE5FCA0`), and loading that ends on an agreed tick
+  (`0x70920` / `0x70950` / `0x70970`). The second generator (`0xB12680`) is scrambled when the match loads.
+
+Results, a quick game of 18000 ticks (5 minutes, 10 plays), on one PC (Ryzen 9 3900X): the same in every playback, at 1x to
+4x resolution, with and without antialiasing, resized, 4:3 and 16:9, three copies at a time.
+
+- State from before the match counts: the time of day (`0xE60184`) is drawn at power-on and the weather used it.
+- `rsqrtss` is an approximation and differs between Intel and AMD. Played back with other last digits, the ball is
+  elsewhere during the first play and then the players, while the random numbers stay the same: the game's own check (one byte of the
+  generator a tick) does not see it. It is exact now (toolkit, `recomp_types.h`).
+- The C library's FMA3 versions of sin, cos... are off (`main.c`; `NFL_FMA3=1` leaves them). No difference was seen.
+- Not checked: a second PC; other Windows versions (sin, cos, atan2... come from Windows' `ucrtbase.dll`); a whole match.
 
 ## Playbooks (one-route test, 2026-12-23)
 

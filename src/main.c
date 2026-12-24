@@ -496,6 +496,11 @@ static int run_game(void)
      * queries replaced in d3d_hle.c (XNET_GET_XNADDR_NONE). */
     if (!getenv("RECOMP_ETH_LINK"))
         _putenv("RECOMP_ETH_LINK=0");
+    /* sin, cos, atan2...: the C library has two versions of each and takes the
+     * one with FMA3 instructions where the processor has them; their last
+     * digits may differ. The same one on every PC (NFL_FMA3=1: as it comes). */
+    if (!getenv("NFL_FMA3"))
+        _set_FMA3_enable(0);
     printf("Loading XBE...\n");
 
     /* Install VEH handler (first handler in chain) */

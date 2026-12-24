@@ -8701,6 +8701,46 @@ index 36739a1..2430562 100644
          for (q = 0; q < CONTIG_USABLE; q++) {
              run = g_contig_used[q] ? 0 : run + 1;
              if (run > best) best = run;
+diff --git a/templates/runtime/recomp_types.h b/templates/runtime/recomp_types.h
+index d3433f0..16f8a4a 100644
+--- a/templates/runtime/recomp_types.h
++++ b/templates/runtime/recomp_types.h
+@@ -1011,15 +1011,19 @@ static inline RecompXmm XMM_MOVE_HIGH_TO_LOW(RecompXmm a, RecompXmm b) {
+  * of the branch below: the scalar .ss forms are lifter output in their own
+  * right (rcpss/rsqrtss write one lane), and the packed helpers test the
+  * packed forms against exactly these. */
++/* RCPSS / RSQRTSS are approximations, and Intel's and AMD's differ in the last
++ * digits: two PCs running the same game in lockstep would drift apart. So the
++ * exact quotient, which IEEE 754 makes the same everywhere.
++ * RECOMP_APPROX_RCP: the host's own instructions, as before. */
+ static inline float recomp_rcpss(float x) {
+-#if defined(_M_IX86) || defined(_M_X64) || defined(__i386__) || defined(__x86_64__)
++#if defined(RECOMP_APPROX_RCP) && (defined(_M_IX86) || defined(_M_X64) || defined(__i386__) || defined(__x86_64__))
+     return _mm_cvtss_f32(_mm_rcp_ss(_mm_set_ss(x)));
+ #else
+     return 1.0f / (fpclassify(x) == FP_SUBNORMAL ? copysignf(0.0f, x) : x);
+ #endif
+ }
+ static inline float recomp_rsqrtss(float x) {
+-#if defined(_M_IX86) || defined(_M_X64) || defined(__i386__) || defined(__x86_64__)
++#if defined(RECOMP_APPROX_RCP) && (defined(_M_IX86) || defined(_M_X64) || defined(__i386__) || defined(__x86_64__))
+     return _mm_cvtss_f32(_mm_rsqrt_ss(_mm_set_ss(x)));
+ #else
+     return 1.0f / sqrtf(fpclassify(x) == FP_SUBNORMAL ? copysignf(0.0f, x) : x);
+@@ -1115,8 +1119,13 @@ static inline RecompXmm XMM_CMP_PRED(RecompXmm a, RecompXmm b, int p) {
+ }
+ /* Packed unary ops; the first argument is unused, as for the binary forms. */
+ RECOMP_XMM_INTRIN1(XMM_SQRT,  _mm_sqrt_ps)
++#if defined(RECOMP_APPROX_RCP)
+ RECOMP_XMM_INTRIN1(XMM_RSQRT, _mm_rsqrt_ps)
+ RECOMP_XMM_INTRIN1(XMM_RCP,   _mm_rcp_ps)
++#else   /* exact, as recomp_rsqrtss / recomp_rcpss */
++static inline RecompXmm XMM_RSQRT(RecompXmm a, RecompXmm b) { int i; (void)a; for (i = 0; i < 4; ++i) a.f[i] = recomp_rsqrtss(b.f[i]); return a; }
++static inline RecompXmm XMM_RCP(RecompXmm a, RecompXmm b) { int i; (void)a; for (i = 0; i < 4; ++i) a.f[i] = recomp_rcpss(b.f[i]); return a; }
++#endif
+ 
+ /** movmskps: the four lane sign bits, packed into the low nibble. */
+ static inline uint32_t XMM_MOVEMASK(RecompXmm a) {
 diff --git a/tests/apu_mixdown/CMakeLists.txt b/tests/apu_mixdown/CMakeLists.txt
 index decb74f..62e76fd 100644
 --- a/tests/apu_mixdown/CMakeLists.txt
@@ -17024,6 +17064,23 @@ index 0000000..6c33dd6
 +        printf("nv2a volume: ok\n");
 +    return s_fail ? 1 : 0;
 +}
+diff --git a/tests/xmm_helpers/test_main.c b/tests/xmm_helpers/test_main.c
+index 7c3ec65..d480f94 100644
+--- a/tests/xmm_helpers/test_main.c
++++ b/tests/xmm_helpers/test_main.c
+@@ -154,10 +154,10 @@ REF_F2(REF_SQRT,  sqrtf(b.f[i]))
+ /* The packed forms are the per-lane .ss approximation, which is what
+  * the scalar helpers always were. */
+ static inline float ref_rsqrtss(float x) {
+-    return _mm_cvtss_f32(_mm_rsqrt_ss(_mm_set_ss(x)));
++    return 1.0f / sqrtf(fpclassify(x) == FP_SUBNORMAL ? copysignf(0.0f, x) : x);   /* exact: the same on every CPU */
+ }
+ static inline float ref_rcpss(float x) {
+-    return _mm_cvtss_f32(_mm_rcp_ss(_mm_set_ss(x)));
++    return 1.0f / (fpclassify(x) == FP_SUBNORMAL ? copysignf(0.0f, x) : x);
+ }
+ REF_F2(REF_RSQRT, ref_rsqrtss(b.f[i]))
+ REF_F2(REF_RCP,   ref_rcpss(b.f[i]))
 diff --git a/tools/ghidra_naming/ghidra_scripts/ExportXbeNamesJ.java b/tools/ghidra_naming/ghidra_scripts/ExportXbeNamesJ.java
 new file mode 100644
 index 0000000..c0adf11
