@@ -23,6 +23,7 @@ void gfx_set_gamma(const uint8_t ramp[3 * 256]);
 
 /* The colour surface the game presents (its device's back buffer). */
 void gfx_set_display_surface(uint32_t color_va);
+void gfx_set_display_buffers(const uint32_t *va, uint32_t n);
 
 /* The SDL window (SDL_Window *), for the input layer. NULL before gfx_open. */
 void *gfx_window(void);

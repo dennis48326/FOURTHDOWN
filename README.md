@@ -206,6 +206,15 @@ interval: calls, real ms each). `NFL_FRAME_LOG=1`'s `[GPUF]` lines now end with 
 only) / `sleep` (samples in NtDelayExecution only), `NFL_PROF_STACK_FROM=<s>`,
 `NFL_PROF_CALLERS=<fn>[,<fn>]` (each one's callers).
 
+## The stadium's video screen (2026-12-24)
+
+It flickered between a flat grey and a lighter one (or half a picture) on every other frame. The game hands D3D two
+frame buffers (0x83878000 / 0x83710000), and Swap rotates them; the game keeps the same rotation (0x28D90) and draws
+the video screen with the previous frame's buffer as its texture. The port drew every frame into the first buffer, so
+half the reads found the frame being drawn and half found memory nothing had drawn into. Now `rotate_buffers`
+(d3d_hle.c) does what Swap does at 0x424640, and the buffers share the one depth surface. The screen shows the last
+frame, steady; frame times are unchanged. `NFL_ONE_BUFFER=1` brings the old way back.
+
 ## The window's thread and the log (2026-12-23)
 
 Started from the launcher the game was black for ~14 s and "not responding" for as long as it ran: the launcher made the

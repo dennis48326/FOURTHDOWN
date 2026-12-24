@@ -470,6 +470,16 @@ typedef struct {
 static Target s_targets[MAX_TARGETS];
 static int    s_ntargets;
 static uint32_t s_display_va;          /* the device's own colour surface */
+static uint32_t s_display_bufs[3];     /* the buffers it rotates through */
+static uint32_t s_ndisplay_bufs;
+
+static int is_display_buffer(uint32_t va)
+{
+    for (uint32_t i = 0; i < s_ndisplay_bufs; i++)
+        if (s_display_bufs[i] == va)
+            return 1;
+    return 0;
+}
 
 static void target_make(Target *t);
 
@@ -518,6 +528,7 @@ static uint32_t s_frame;
 static void target_make(Target *t)
 {
     HRESULT hr;
+    int shared = 0;
     t->sw = t->w * s_scale;
     t->sh = t->h * s_scale;
     t->ms = NULL;
@@ -544,15 +555,30 @@ static void target_make(Target *t)
         }
         d.Format = DXGI_FORMAT_D24_UNORM_S8_UINT;
         d.BindFlags = D3D11_BIND_DEPTH_STENCIL;
-        hr = ID3D11Device_CreateTexture2D(s_dev, &d, NULL, &t->depth);
-        if (FAILED(hr)) fatal("depth target", hr);
+        /* The display buffers share the device's one depth surface. */
+        t->depth = NULL;
+        for (int i = 0; is_display_buffer(t->color_va) && i < s_ntargets; i++) {
+            Target *o = &s_targets[i];
+            if (o != t && o->depth && o->sw == t->sw && o->sh == t->sh
+                    && is_display_buffer(o->color_va)) {
+                t->depth = o->depth;
+                ID3D11Texture2D_AddRef(t->depth);
+                shared = 1;
+                break;
+            }
+        }
+        if (!t->depth) {
+            hr = ID3D11Device_CreateTexture2D(s_dev, &d, NULL, &t->depth);
+            if (FAILED(hr)) fatal("depth target", hr);
+        }
         ID3D11Device_CreateDepthStencilView(s_dev, (ID3D11Resource *)t->depth, NULL, &t->dsv);
     }
     {
         float black[4] = {0, 0, 0, 1};
         ID3D11DeviceContext_ClearRenderTargetView(s_ctx, t->rtv, black);
-        ID3D11DeviceContext_ClearDepthStencilView(s_ctx, t->dsv,
-            D3D11_CLEAR_DEPTH | D3D11_CLEAR_STENCIL, 1.0f, 0);
+        if (!shared)
+            ID3D11DeviceContext_ClearDepthStencilView(s_ctx, t->dsv,
+                D3D11_CLEAR_DEPTH | D3D11_CLEAR_STENCIL, 1.0f, 0);
     }
 }
 
@@ -2136,9 +2162,17 @@ void gfx_resize(uint32_t width, uint32_t height)
     fprintf(stderr, "[GFX] display surface now %ux%u\n", width, height);
 }
 
-/* The colour surface the device was created with is what the game shows;
+/* The colour surface Swap shows (the buffers rotate, d3d_hle.c);
  * before it has drawn there, show the surface drawn most this frame. */
 void gfx_set_display_surface(uint32_t color_va) { s_display_va = color_va; }
+
+/* The buffers the display surface rotates through (they share one depth). */
+void gfx_set_display_buffers(const uint32_t *va, uint32_t n)
+{
+    s_ndisplay_bufs = n > 3 ? 3 : n;
+    for (uint32_t i = 0; i < s_ndisplay_bufs; i++)
+        s_display_bufs[i] = va[i];
+}
 
 void gfx_clear(uint32_t flags, uint32_t argb, float z, uint32_t stencil)
 {

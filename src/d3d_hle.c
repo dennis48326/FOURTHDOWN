@@ -81,6 +81,10 @@ static uint8_t  s_gamma[3 * 256];
 static uint32_t s_width = 640, s_height = 480;
 static uint32_t s_surf_w, s_surf_h;   /* size the surfaces were made for */
 static uint32_t s_color_va, s_zeta_va;
+/* The buffers Swap rotates (D3DPRESENT_PARAMETERS.BufferSurfaces[]), as at
+ * CreateDevice; s_color_now (GPU thread) = the one being drawn into. */
+static uint32_t s_buffers[3];
+static uint32_t s_nbuffers, s_color_now;
 static uint32_t s_pitch, s_zpitch;  /* bytes per row of each */
 static int s_own_surfaces;          /* colour / zeta allocated here, not supplied by the game */
 static LARGE_INTEGER s_t0, s_freq;
@@ -108,8 +112,22 @@ static void send_surface_setup(void)
     /* colour A8R8G8B8 (8), zeta Z24S8 (2 << 4), pitch layout (1 << 8) */
     nv2a_pb_exec_method(0, 0x0208, 0x8u | (2u << 4) | (1u << 8));
     nv2a_pb_exec_method(0, 0x020C, pitch | (zpitch << 16)); /* SURFACE_PITCH */
-    nv2a_pb_exec_method(0, 0x0210, PHYS(s_color_va));     /* SURFACE_COLOR_OFFSET */
+    nv2a_pb_exec_method(0, 0x0210, PHYS(s_buffers[s_color_now])); /* SURFACE_COLOR_OFFSET */
     nv2a_pb_exec_method(0, 0x0214, PHYS(s_zeta_va));      /* SURFACE_ZETA_OFFSET */
+}
+
+/* Swap's other half, on the GPU thread after the picture is shown (0x424640):
+ * the buffers rotate, the last one becoming the next frame's target. The game
+ * keeps the same rotation itself (0x28D90) and reads the previous frame from
+ * its buffer for the stadium's video screen: with one buffer modelled, every
+ * other frame read memory nothing had drawn into and the screen flickered. */
+static void rotate_buffers(void)
+{
+    if (s_nbuffers < 2)
+        return;
+    s_color_now = (s_color_now + s_nbuffers - 1) % s_nbuffers;
+    gfx_set_display_surface(s_buffers[s_color_now]);
+    nv2a_pb_exec_method(0, 0x0210, PHYS(s_buffers[s_color_now]));
 }
 
 static void start_vblank_thread(void);
@@ -339,6 +357,7 @@ static void gpu_run(GpuCmd *cmd)
             }
         }
         gfx_present();
+        rotate_buffers();
         if (t0) {
             static unsigned n;
             static uint32_t last[3];
@@ -440,7 +459,9 @@ static void device_setup_on_gpu(void)
     gfx_init(s_width, s_height);
     nv2a_pb_set_swmethod_hook(swmethod_hook);
     gfx_resize(s_width, s_height);
-    gfx_set_display_surface(s_color_va);
+    s_color_now = 0;
+    gfx_set_display_buffers(s_buffers, s_nbuffers);
+    gfx_set_display_surface(s_buffers[0]);
     send_surface_setup();
 }
 
@@ -494,8 +515,8 @@ void sub_00420160(void)
          * arena; allocating more here took 2.7 MB the console never spends
          * (and, with the arena sized as on the console, did not fit). The
          * surface's Data is its physical address, Size packs width - 1,
-         * height - 1 and pitch / 64 - 1. One colour surface is modelled:
-         * the first buffer. */
+         * height - 1 and pitch / 64 - 1. Swap rotates them
+         * (rotate_buffers); NFL_ONE_BUFFER=1 keeps to the first. */
         if (s_own_surfaces) {
             xbox_ContiguousFree(s_color_va);
             xbox_ContiguousFree(s_zeta_va);
@@ -507,10 +528,21 @@ void sub_00420160(void)
             s_zeta_va = 0x80000000u | MEM32(zs + 4);
             s_pitch = ((MEM32(cs + 0x10) >> 24) + 1) * 64;
             s_zpitch = ((MEM32(zs + 0x10) >> 24) + 1) * 64;
+            s_buffers[0] = s_color_va;
+            s_nbuffers = 1;
+            /* BackBufferCount + 1 of them (a count of 0 means 1) */
+            for (uint32_t k = 1; k <= (MEM32(pp + 0x0C) ? MEM32(pp + 0x0C) : 1) && k < 3; k++) {
+                uint32_t bs = MEM32(pp + 0x34 + 4 * k);
+                if (!bs || getenv("NFL_ONE_BUFFER"))
+                    break;
+                s_buffers[s_nbuffers++] = 0x80000000u | MEM32(bs + 4);
+            }
         } else {
             s_color_va = xbox_ContiguousAlloc(s_width * s_height * 4, 0x1000);
             s_zeta_va = xbox_ContiguousAlloc(s_width * s_height * 4, 0x1000);
             s_pitch = s_zpitch = 0;
+            s_buffers[0] = s_color_va;
+            s_nbuffers = 1;
             s_own_surfaces = 1;
         }
         s_surf_w = s_width;
