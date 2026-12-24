@@ -275,11 +275,42 @@ extern void sub_00048B50_gen(void);
 void sub_00048B50(void);
 extern void sub_00048BE0_gen(void);
 void sub_00048BE0(void);
+extern void sub_003D1350_gen(void);         /* netplay.inc */
+void sub_003D1350(void);
+extern void sub_003D13B0_gen(void);
+void sub_003D13B0(void);
+extern void sub_003D1410_gen(void);
+void sub_003D1410(void);
+extern void sub_003D1490_gen(void);
+void sub_003D1490(void);
+extern void sub_003D1520_gen(void);
+void sub_003D1520(void);
+extern void sub_0012C7F0_gen(void);
+void sub_0012C7F0(void);
+extern void sub_00128260_gen(void);
+void sub_00128260(void);
+extern void sub_0029FDD0_gen(void);
+void sub_0029FDD0(void);
+extern void sub_000DCA40_gen(void);
+void sub_000DCA40(void);
+extern void sub_000DBA30_gen(void);
+void sub_000DBA30(void);
+extern void sub_0029A3D0_gen(void);
+extern void sub_0029A570_gen(void);
+void sub_0029A570(void);
+void sub_0029A3D0(void);
+extern void sub_00045F20_gen(void);
+void sub_00045F20(void);
+extern void sub_0012A2F0_gen(void);
+void sub_0012A2F0(void);
+extern void sub_0012DDC0_gen(void);
+void sub_0012DDC0(void);
 #include "light_cube.inc"
 #include "play_book.inc"
 #include "create_plays.inc"
 #include "play_test.inc"
 #include "sync_test.inc"
+#include "netplay.inc"
 
 static double s_game_wait_ms;              /* game thread, this frame */
 static double s_gpu_span_ms, s_gpu_clear_ms, s_gpu_idle_ms, s_gpu_other_ms;
@@ -729,8 +760,13 @@ static DWORD WINAPI vblank_thread(LPVOID unused)
         int64_t due_ns;
         ticks++;
         QueryPerformanceCounter(&now);
-        due_ns = (int64_t)(ticks * 1000000000ull / 60)
-               - (int64_t)((now.QuadPart - start.QuadPart) * 1000000000ll / freq.QuadPart);
+        {
+            /* Whole seconds apart: together with the 1000000000 they passed 64 bits after 922 s, and the game, which
+             * waits for these ticks, stood still from then on. */
+            const int64_t t = now.QuadPart - start.QuadPart;
+            due_ns = (int64_t)(ticks / 60) * 1000000000ll + (int64_t)(ticks % 60) * 1000000000ll / 60
+                   - t / freq.QuadPart * 1000000000ll - t % freq.QuadPart * 1000000000ll / freq.QuadPart;
+        }
         if (due_ns > 0) {
             if (timer) {
                 LARGE_INTEGER due;

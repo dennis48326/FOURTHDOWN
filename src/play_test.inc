@@ -142,6 +142,7 @@ static void pt_run(uint32_t ctx)
     }
 }
 
+static void np_run(uint32_t ctx);                /* netplay.inc */
 /* Each kind of screen has its handler, told of every event: 6 = once a frame. */
 static void pt_handler(recomp_func_t fn)
 {
@@ -150,6 +151,7 @@ static void pt_handler(recomp_func_t fn)
     if (ev == 6 && ctx == PT_MENUS) {
         const uint32_t eax = g_eax;
         pt_run(ctx);
+        np_run(ctx);
         g_eax = eax;
     }
 }

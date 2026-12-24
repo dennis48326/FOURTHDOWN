@@ -182,6 +182,41 @@ static void pad_test(XBOX_GAMEPAD *p)
     }
 }
 
+/* NFL_PAD_RANDOM=<number>[:<ms>[:<ms>]]: somebody who presses anything on port 0 (from <ms> to <ms>): each half second or so another
+ * direction and button, never START or BACK. The number makes them press the same again. */
+static void pad_random(XBOX_GAMEPAD *p)
+{
+    static int init, on, x, y, button;
+    static unsigned seed;
+    static unsigned long from, until = 0xFFFFFFFFul;
+    static ULONGLONG t0, next;
+    ULONGLONG now = GetTickCount64();
+    if (!init) {
+        const char *e = getenv("NFL_PAD_RANDOM");
+        init = 1;
+        on = e && sscanf(e, "%u:%lu:%lu", &seed, &from, &until) >= 1;
+        t0 = now;
+    }
+    if (!on || now - t0 < from || now - t0 > until)
+        return;
+    if (now >= next) {
+        seed = seed * 1664525u + 1013904223u;
+        next = now + 150 + (seed >> 8) % 600;
+        x = (int)((seed >> 16) % 3 - 1) * 32000;
+        y = (int)((seed >> 20) % 3 - 1) * 32000;
+        button = (seed >> 24) % 12;
+    }
+    p->sThumbLX = (SHORT)x;
+    p->sThumbLY = (SHORT)y;
+    if (next - now < 100)
+        return;                         /* let go between two presses */
+    if (button < 6)       p->bAnalogButtons[XBOX_BUTTON_A] = 255;
+    else if (button == 6) p->bAnalogButtons[XBOX_BUTTON_X] = 255;
+    else if (button == 7) p->bAnalogButtons[XBOX_BUTTON_Y] = 255;
+    else if (button == 8) p->bAnalogButtons[XBOX_BUTTON_B] = 255;
+    else if (button == 9) p->bAnalogButtons[XBOX_BUTTON_RTRIGGER] = 255;
+}
+
 DWORD xbox_InputGetState(DWORD port, XBOX_INPUT_STATE *st)
 {
     SDL_Gamepad *g;
@@ -238,8 +273,10 @@ DWORD xbox_InputGetState(DWORD port, XBOX_INPUT_STATE *st)
         if (kb.Gamepad.sThumbRX) p->sThumbRX = kb.Gamepad.sThumbRX;
         if (kb.Gamepad.sThumbRY) p->sThumbRY = kb.Gamepad.sThumbRY;
     }
-    if (port == 0)
+    if (port == 0) {
         pad_test(p);
+        pad_random(p);
+    }
     /* The game looks for changes by packet number. */
     if (memcmp(p, &s_last[port], sizeof *p)) {
         s_last[port] = *p;

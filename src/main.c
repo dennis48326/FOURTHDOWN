@@ -300,6 +300,7 @@ static LONG CALLBACK veh_handler(PEXCEPTION_POINTERS ep)
  * fixed addresses and starts threads that cannot be stopped from outside the
  * game, so the way back to the launcher is a fresh process, as on the console
  * (a title returns to the dashboard by rebooting). */
+void netplay_quit(void);    /* netplay.inc */
 void nfl_escape_to_launcher(void)
 {
     WCHAR exe[MAX_PATH], cmd[MAX_PATH + 32];
@@ -321,6 +322,7 @@ void nfl_escape_to_launcher(void)
     } else {
         fprintf(stderr, "[LAUNCHER] could not start %ls (%lu)\n", exe, GetLastError());
     }
+    netplay_quit();
     ExitProcess(0);
 }
 
@@ -559,7 +561,9 @@ static int run_game(void)
     /* Step 4: Set game directory for file I/O path translation */
     {
         extern void xbox_path_init(const char *game_dir, const char *save_dir);
-        xbox_path_init(s_game_dir, NULL);
+        /* Two copies on one PC (netplay.inc): the cache drive goes with the saves as well, each writes its own. */
+        const char *net = getenv("NFL_NET"), *saves = getenv("RECOMP_SAVE_DIR");
+        xbox_path_init(s_game_dir, net && *net && saves && *saves ? saves : NULL);
     }
 
     /* Step 5: Initialize kernel bridge (thunk table in Xbox memory) */

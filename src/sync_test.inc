@@ -94,18 +94,42 @@ void sub_00070970(void)
     RET(0);
 }
 /* The random generators (ecx): who draws or seeds the match's, NFL_SYNC_TRACE=<first tick>:<last>. */
+static int np_on(void);                 /* netplay.inc */
 void sub_00048B50(void)
 {
-    if (st_mode > 0 && g_ecx == 0xE5FCA0 && st_trace()) fprintf(stderr, "[SYNC] %u draw from %X\n", st_tick, MEM32(g_esp) == 0x48B9E ? MEM32(g_esp + 8) : MEM32(g_esp));
+    if ((st_mode > 0 || np_on()) && g_ecx == 0xE5FCA0 && st_trace()) {
+        const uint32_t from = MEM32(g_esp) == 0x48B9E ? MEM32(g_esp + 8) : MEM32(g_esp);
+        fprintf(stderr, "[SYNC] %u draw from %X", st_tick, from);
+        if (from == 0x26A2C2)                   /* one more to choose from at random, sorted by a drawn number: who offers what */
+            fprintf(stderr, " list %X, %X %X %X from %X", g_edi, MEM32(g_esp + 0x14), MEM32(g_esp + 0x20), MEM32(g_esp + 0x24), MEM32(g_esp + 0x1C));
+        fprintf(stderr, "\n");
+    }
     sub_00048B50_gen();
+}
+/* A condition of what the commentators and scenes choose from (ecx the file, edx the event, its number, where the value goes). */
+void sub_000DCA40(void)
+{
+    const uint32_t file = g_ecx, who = g_edx, kind = MEM32(g_esp + 4), out = MEM32(g_esp + 8);
+    sub_000DCA40_gen();
+    if ((st_mode > 0 || np_on()) && st_trace())
+        fprintf(stderr, "[SYNC] %u condition %X of %X, event %X: %d, %.9g\n", st_tick, kind, file, MEM32(who), (int)g_eax, MEMF(out));
+}
+/* A fact a condition asks for (edx its number in the table at 0xA8D850: type, how, the function that tells). */
+void sub_000DBA30(void)
+{
+    const uint32_t fact = g_edx, out = MEM32(g_esp + 8);
+    sub_000DBA30_gen();
+    if ((st_mode > 0 || np_on()) && st_trace())
+        fprintf(stderr, "[SYNC] %u fact %X from %X: %.9g\n", st_tick, fact, MEM32(0xA8D858 + 12 * fact), MEMF(out + 4));
 }
 void sub_00048BE0(void)
 {
-    if (st_mode > 0 && g_ecx == 0xE5FCA0) fprintf(stderr, "[SYNC] %u seed %X from %X\n", st_tick, g_edx, MEM32(g_esp));
+    if ((st_mode > 0 || np_on()) && g_ecx == 0xE5FCA0) fprintf(stderr, "[SYNC] %u seed %X from %X\n", st_tick, g_edx, MEM32(g_esp));
     sub_00048BE0_gen();
 }
 
 extern void sub_000710E0_gen(void);
+static void np_tick(void);              /* netplay.inc */
 void sub_000745F0(void); void sub_000E3350(void);
 void sub_000710E0(void)
 {
@@ -115,7 +139,7 @@ void sub_000710E0(void)
     StTick t, was;
     uint32_t i, k;
 
-    if (st_mode == 0) { sub_000710E0_gen(); return; }
+    if (st_mode == 0) { sub_000710E0_gen(); np_tick(); return; }
     if (st_mode < 0) {
         const char *r = getenv("NFL_SYNC_RECORD"), *p = getenv("NFL_SYNC_PLAY"), *n = getenv("NFL_SYNC_TICKS");
         uint32_t head[2] = {ST_MAGIC, 20040720u};

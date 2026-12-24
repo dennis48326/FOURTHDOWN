@@ -41,6 +41,7 @@
 extern ptrdiff_t g_xbox_mem_offset;
 extern void nfl_input_pump_event(const SDL_Event *e);   /* input_sdl.c */
 extern void nfl_escape_to_launcher(void);               /* main.c */
+extern void netplay_quit(void), netplay_frame(void);    /* netplay.inc */
 
 /* ── Device ────────────────────────────────────────────────────────────── */
 
@@ -2285,11 +2286,13 @@ static void rescale_check(void)
 static void pump_events(void)
 {
     SDL_Event ev;
+    netplay_frame();
     /* (WinMain's thread pumps the window's messages into this queue) */
     while (SDL_PeepEvents(&ev, 1, SDL_GETEVENT, SDL_EVENT_FIRST, SDL_EVENT_LAST) > 0) {
         if (ev.type == SDL_EVENT_QUIT || ev.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED) {
             fprintf(stderr, "[GFX] window closed\n");
             fflush(stderr);
+            netplay_quit();
             ExitProcess(0);
         }
         if (ev.type == SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED) {

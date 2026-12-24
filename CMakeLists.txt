@@ -57,6 +57,7 @@ set(GAME_SOURCES
     src/d3d_hle.c        # the game's 16 Direct3D entry points
     src/gfx_d3d11.c      # Direct3D 11 back end for the NV2A executor
     src/input_sdl.c      # SDL3 gamepads (replaces the toolkit's XInput backend)
+    src/net_link.c       # the connection between two copies of the game
     src/prof.c           # NFL_PROF sampling profiler (debug aid)
     src/launcher.cpp     # the start-up launcher (Dear ImGui), nfl2k5.ini
 )
@@ -100,7 +101,7 @@ target_include_directories(${PROJECT_NAME} PRIVATE
     ${XBOXRECOMP_DIR}/src/input       # xinput_xbox.h, keyboard.h
     ${NFL_IMGUI_DIR} ${NFL_IMGUI_DIR}/backends
 )
-target_link_libraries(${PROJECT_NAME} PRIVATE SDL3::SDL3 d3dcompiler dbghelp winmm)
+target_link_libraries(${PROJECT_NAME} PRIVATE SDL3::SDL3 d3dcompiler dbghelp winmm ws2_32)
 add_custom_command(TARGET ${PROJECT_NAME} POST_BUILD COMMAND ${CMAKE_COMMAND} -E
     copy_if_different $<TARGET_FILE:SDL3::SDL3> $<TARGET_FILE_DIR:${PROJECT_NAME}>)
 

@@ -112,6 +112,7 @@ cut short: leave saving screens first. `--no-launcher` skips it; scripted runs (
   designer, the playbook files, the exchange in the game.
 - `src/create_plays.inc`: CREATE PLAYS in the game's own menu.
 - `src/sync_test.inc`: records and replays a match (Sync test).
+- `src/netplay.inc`, `src/net_link.c`: a match between two copies of the game (Two copies).
 - `src/prof.c`: the `NFL_PROF` sampling profiler.
 - `src/gfx_d3d11.c`: the executor's back end (window, render targets per colour address,
   texture cache keyed by a hash of the guest bytes + palette, cube maps, states). The
@@ -365,6 +366,51 @@ Results, a quick game of 18000 ticks (5 minutes, 10 plays), on one PC (Ryzen 9 3
   generator a tick) does not see it. It is exact now (toolkit, `recomp_types.h`).
 - The C library's FMA3 versions of sin, cos... are off (`main.c`; `NFL_FMA3=1` leaves them). No difference was seen.
 - Not checked: a second PC; other Windows versions (sin, cos, atan2... come from Windows' `ucrtbase.dll`); a whole match.
+
+## Two copies (2026-12-24)
+
+A match between two copies of the game over UDP, for now started by settings only; no menu, no server, no Xbox Live. The
+game's own online play does the work: both run the whole match and exchange the pads. To try it on one PC:
+
+    set RECOMP_SAVE_DIR=<folder 1>  &  set NFL_NET=host:32000            &  nfl2k5.exe --no-launcher
+    set RECOMP_SAVE_DIR=<folder 2>  &  set NFL_NET=join:127.0.0.1:32000  &  nfl2k5.exe --no-launcher
+
+Go to the main menu in both and wait: the match starts by itself. The host's settings and rosters of the disc count.
+Do not open another menu before that; nothing prevents it yet.
+
+- `src/net_link.c`: the connection (Winsock): hello, the host's offer, then packets with the host's secret number, from the
+  one opponent only. Test settings, on what a side sends: `NFL_NET_DELAY=<ms>[:<up to so much more>]`,
+  `NFL_NET_LOSS=<percent>`; `NFL_NET_BIND=127.0.0.1` keeps it on the PC (no firewall question).
+- `src/netplay.inc`: answers the game's few Xbox Live functions while a match of ours is on (match socket `0x3D1350` ..
+  `0x3D1520`, sign-in, table of players), fills in the agreement (`0xC893A0`) and starts the match as an accepted
+  challenge would. Every packet's shape is checked before the game sees it (`np_sound`).
+- The game compares one byte of the random numbers a tick. Our layer also compares checksums of random numbers, play state
+  and score, ball, players, clocks and settings, and ends the match when they differ (`NFL_NET_KEEP=1`: goes on).
+- Other test settings: `NFL_NET_PORT`, `NFL_NET_NAME`, `NFL_NET_AFTER=<ms>`, `NFL_NET_QUARTER=<0..31>` (the host's; the game's own setting, 1 = 5:00),
+  `NFL_NET_LEAD=<points>`, `NFL_NET_CLOCK=<seconds>[:<quarter>]` (both the same), `NFL_NET_DUMP`, `NFL_PAD_RANDOM`
+  (somebody who presses anything). `NFL_SYNC_TRACE` works here too.
+
+What it needed besides:
+
+- The game stood still 922 s after start-up, offline as well: the 60 Hz clock (`vblank_thread`) passed 64 bits.
+- Lines of the commentators are chosen with the match's random numbers, by conditions on what they said before
+  (`0xB607B0`..). After an earlier offline match one side remembered something: another number of draws, another match. The
+  game resets that at start-up only (`0x83020`); it is now done before every online match.
+- After the final whistle the menu takes only pads that are signed in (`0x29A570`): without an answer nobody could leave.
+- After a lost connection the game goes to its title, not the main menu.
+- The main menu alone for 30 s goes to the title and a computer's match (`0xAE3A28`); held while waiting for a player.
+
+Checked on one PC, whole matches of 5:00 quarters, both sides pressing random buttons:
+
+| Match | Ticks | Score | Result |
+|---|---|---|---|
+| clean | 34,685 | 3-0 | no difference, both back in the main menu |
+| 60-90 ms delay each way, 2% lost (ping about 200 ms) | over 45,000 | 5-0 | no difference to the final whistle, both left the end menu |
+| after an offline game on one side | 33,962 | 3-0 | no difference, both back in the main menu |
+
+The lead comes from `NFL_NET_LEAD=3`: without it random play ends 0-0 and goes on in overtime. Quitting from the pause
+menu, closing the window and killing one copy all end the match for the other side, which can then play on offline. The
+stage 1 recording still plays back the same (18,000 ticks). Not tried: two PCs, a real network, other settings or teams.
 
 ## Playbooks (one-route test, 2026-12-23)
 
