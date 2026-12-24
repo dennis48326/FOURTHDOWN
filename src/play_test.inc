@@ -59,6 +59,7 @@ static int pt_refused(uint32_t ctx)
 {
     const uint32_t top = MEM32(ctx + 0x100);
     uint32_t i, main = 0;
+    if (netplay_busy()) return NFL_TEST_MATCH;
     for (i = 0; i <= top && i < 32; ++i)
         if (MEM32(ctx + 8 * i) == PT_GAME && MEM32(0xE5FF80) > 2) return NFL_TEST_MATCH;
     for (i = 0; i <= top && i < 32; ++i) {
@@ -184,6 +185,7 @@ static void pt_watch(void)
     v.snap = snaps;
     los = off ? MEM32(off + 8) : 0;
     for (side = 0; side <= (int)MEM32(PT_MENUS + 0x100) && side < 32 && MEM32(PT_MENUS + 8 * side) != PT_GAME; ++side) ;
+    if (netplay_busy()) los = 0;                                /* it would show the opponent's play */
     if (side > (int)MEM32(PT_MENUS + 0x100)) los = 0;           /* no game is on: what is there is the last one's */
     if (g && def && los && MEM32(los + 0xC) && st >= 12 && st <= 18) {
         v.state = (int)st;

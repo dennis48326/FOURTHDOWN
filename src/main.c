@@ -301,6 +301,8 @@ static LONG CALLBACK veh_handler(PEXCEPTION_POINTERS ep)
  * game, so the way back to the launcher is a fresh process, as on the console
  * (a title returns to the dashboard by rebooting). */
 void netplay_quit(void);    /* netplay.inc */
+int netplay_seen(void);
+const char *nfl_game_dir(void) { return s_game_dir; }
 void nfl_escape_to_launcher(void)
 {
     WCHAR exe[MAX_PATH], cmd[MAX_PATH + 32];
@@ -313,7 +315,7 @@ void nfl_escape_to_launcher(void)
     if (w)
         SDL_HideWindow(w);
     GetModuleFileNameW(NULL, exe, MAX_PATH);
-    swprintf_s(cmd, MAX_PATH + 32, L"\"%s\" --launcher", exe);
+    swprintf_s(cmd, MAX_PATH + 32, L"\"%s\" --launcher%s", exe, netplay_seen() ? L" --online" : L"");
     memset(&si, 0, sizeof si);
     si.cb = sizeof si;
     if (CreateProcessW(exe, cmd, NULL, NULL, FALSE, 0, NULL, NULL, &si, &pi)) {
@@ -343,6 +345,8 @@ static void apply_settings(const NflSettings *s, int overwrite)
     set_option("NFL_WINDOW", buf, overwrite);
     set_option("NFL_FULLSCREEN", s->fullscreen ? "1" : NULL, overwrite);
     set_option("NFL_ASPECT", aspects[s->aspect], overwrite);
+    snprintf(buf, sizeof buf, "%d", s->online_quarter);
+    set_option("NFL_NET_QUARTER", buf, overwrite); /* (netplay.inc: an online match's, hosting) */
     /* 16:9: the Xbox's widescreen setting (the toolkit's video flags). The
      * game then makes a 720x480 anamorphic device and lays out for 16:9. */
     set_option("RECOMP_VIDEO_WIDESCREEN", s->aspect == NFL_ASPECT_16_9 ? "1" : NULL, overwrite);

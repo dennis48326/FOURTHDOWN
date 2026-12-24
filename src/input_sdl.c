@@ -217,6 +217,7 @@ static void pad_random(XBOX_GAMEPAD *p)
     else if (button == 9) p->bAnalogButtons[XBOX_BUTTON_RTRIGGER] = 255;
 }
 
+int netplay_holds_pads(void);           /* netplay.inc */
 DWORD xbox_InputGetState(DWORD port, XBOX_INPUT_STATE *st)
 {
     SDL_Gamepad *g;
@@ -277,6 +278,8 @@ DWORD xbox_InputGetState(DWORD port, XBOX_INPUT_STATE *st)
         pad_test(p);
         pad_random(p);
     }
+    if (netplay_holds_pads())
+        memset(p, 0, sizeof *p);
     /* The game looks for changes by packet number. */
     if (memcmp(p, &s_last[port], sizeof *p)) {
         s_last[port] = *p;

@@ -85,6 +85,7 @@ static uint8_t *play_book_for(uint32_t crc, char *name, int size)
     return b;
 }
 
+int netplay_busy(void);                 /* netplay.inc */
 static void play_book_read(uint32_t va, uint32_t got)
 {
     if (s_play_prev_hook)
@@ -98,6 +99,10 @@ static void play_book_read(uint32_t va, uint32_t got)
         if ((own == 0x00520050u && own2 == 0x00430041u) || (own == 0x00650072u && own2 == 0x00650066u) ||
             (own == 0x00640045u && own2 == 0x00740069u)) {  /* "PRAC", "refe", "Edit" */
             fprintf(stderr, "[PLAYBOOK] %08X: no team's book, kept\n", va);
+            return;
+        }
+        if (netplay_busy()) {                       /* both players with the game's own */
+            fprintf(stderr, "[PLAYBOOK] %08X: an online match, kept\n", va);
             return;
         }
         b = play_book_for(play_book_crc32((const uint8_t *)XBOX_PTR(va), got), name, (int)sizeof name);

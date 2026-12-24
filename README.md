@@ -56,9 +56,9 @@ Dear ImGui over the renderer's D3D11 device; ImGui from `NFL_IMGUI_DIR`, by defa
 build). Pages: GAME (the game-files folder, checked by `default.xbe`'s certificate; sound;
 whether the launcher shows at start), DISPLAY (aspect ratio, windowed / full screen, window
 size), GRAPHICS (antialiasing, anisotropic filtering), CONTROLS (the keyboard map, pads
-found), PLAYBOOK (own plays: see "Play designer"). KICKOFF (or Enter / Start) starts the game. Settings: `nfl2k5.ini` next to the exe
+found), PLAYBOOK (own plays: see "Play designer"), ONLINE (see "Play online"). KICKOFF (or Enter / Start) starts the game. Settings: `nfl2k5.ini` next to the exe
 (`game= fullscreen= window=WxH aspect=4:3|16:9|stretch resolution=auto|1..8 msaa=1|2|4|8
-aniso=1|2|4|8|16 audio= launcher= playbook=<name>|<name>... playbook_teams=own|all`), applied as environment variables:
+aniso=1|2|4|8|16 audio= launcher= playbook=<name>|<name>... playbook_teams=own|all online_name= online_port= online_quarter=<minutes> online_recent=<address>|<address>...`), applied as environment variables:
 
 - Resolution: `NFL_RENDER_SCALE=<n>|auto`. Every render target is made n times the size the
   game asked for (640x480 or 720x480); the game keeps its own coordinates (the vertex shader
@@ -112,7 +112,8 @@ cut short: leave saving screens first. `--no-launcher` skips it; scripted runs (
   designer, the playbook files, the exchange in the game.
 - `src/create_plays.inc`: CREATE PLAYS in the game's own menu.
 - `src/sync_test.inc`: records and replays a match (Sync test).
-- `src/netplay.inc`, `src/net_link.c`: a match between two copies of the game (Two copies).
+- `src/netplay.inc`, `src/net_link.c`: a match between two copies of the game (Play online, Two copies).
+- `src/online_page.inc`, `src/net_overlay.cpp`: the launcher's ONLINE page; the messages over the game's picture.
 - `src/prof.c`: the `NFL_PROF` sampling profiler.
 - `src/gfx_d3d11.c`: the executor's back end (window, render targets per colour address,
   texture cache keyed by a hash of the guest bytes + palette, cube maps, states). The
@@ -367,16 +368,39 @@ Results, a quick game of 18000 ticks (5 minutes, 10 plays), on one PC (Ryzen 9 3
 - The C library's FMA3 versions of sin, cos... are off (`main.c`; `NFL_FMA3=1` leaves them). No difference was seen.
 - Not checked: a second PC; other Windows versions (sin, cos, atan2... come from Windows' `ucrtbase.dll`); a whole match.
 
+## Play online (2026-12-24)
+
+Launcher page ONLINE: two PCs on one network play a match, without Xbox Live or a server.
+
+1. One player presses HOST A MATCH and gives the other the address shown (UDP port 32000 unless changed). If Windows asks,
+   the game has to be let through the firewall.
+2. The other types it under JOIN; the last five addresses are kept.
+3. Once connected, the game starts on both. Go on to the main menu as usual; the match begins there by itself when both are in
+   it. A line over the picture says who is waited for; the pads do nothing in the main menu meanwhile. Escape cancels.
+
+- The host sets the quarters (1 to 15 minutes) and the difficulty; everything else is the game's standard options, and the disc's
+  rosters. Own settings come back after the match.
+  A host with sliders of their own plays at the standard level: only the level is sent.
+- Custom plays, the designer's Test button and its live view are off until the match is over.
+- Refused, in words, on both sides: another version of the port (`NP_PROTOCOL` in `src/netplay.inc`: one more for every
+  change that makes a match come out differently, or its packets), another `default.xbe`, other data (size and 64 pieces of each
+  file of `vc_53450030`: a small change may slip through; the checksums during the match then end it). A third player
+  is told that the host is playing.
+- The connection opened in the launcher stays open while the game loads (`src/net_link.c`, a thread of its own). Whoever leaves
+  before the match: the host waits for somebody again, the guest is told.
+- Tests: `NFL_NET_FAKE=version|game|data`, `NFL_NET_SCRAMBLE=1` (one side: other settings than usual), `NFL_LAUNCHER_MOUSE`.
+- Known: without a saved profile the game opens its name keyboard in the main menu; the match starts over it, and it cannot
+  be filled in while waiting.
+
 ## Two copies (2026-12-24)
 
-A match between two copies of the game over UDP, for now started by settings only; no menu, no server, no Xbox Live. The
+A match between two copies of the game over UDP, started by settings (tests). The
 game's own online play does the work: both run the whole match and exchange the pads. To try it on one PC:
 
     set RECOMP_SAVE_DIR=<folder 1>  &  set NFL_NET=host:32000            &  nfl2k5.exe --no-launcher
     set RECOMP_SAVE_DIR=<folder 2>  &  set NFL_NET=join:127.0.0.1:32000  &  nfl2k5.exe --no-launcher
 
-Go to the main menu in both and wait: the match starts by itself. The host's settings and rosters of the disc count.
-Do not open another menu before that; nothing prevents it yet.
+Go to the main menu in both and wait: the match starts by itself.
 
 - `src/net_link.c`: the connection (Winsock): hello, the host's offer, then packets with the host's secret number, from the
   one opponent only. Test settings, on what a side sends: `NFL_NET_DELAY=<ms>[:<up to so much more>]`,
@@ -386,7 +410,7 @@ Do not open another menu before that; nothing prevents it yet.
   challenge would. Every packet's shape is checked before the game sees it (`np_sound`).
 - The game compares one byte of the random numbers a tick. Our layer also compares checksums of random numbers, play state
   and score, ball, players, clocks and settings, and ends the match when they differ (`NFL_NET_KEEP=1`: goes on).
-- Other test settings: `NFL_NET_PORT`, `NFL_NET_NAME`, `NFL_NET_AFTER=<ms>`, `NFL_NET_QUARTER=<0..31>` (the host's; the game's own setting, 1 = 5:00),
+- Other test settings: `NFL_NET_PORT`, `NFL_NET_NAME`, `NFL_NET_AFTER=<ms>`, `NFL_NET_QUARTER=<minutes>` (the host's),
   `NFL_NET_LEAD=<points>`, `NFL_NET_CLOCK=<seconds>[:<quarter>]` (both the same), `NFL_NET_DUMP`, `NFL_PAD_RANDOM`
   (somebody who presses anything). `NFL_SYNC_TRACE` works here too.
 
@@ -400,13 +424,15 @@ What it needed besides:
 - After a lost connection the game goes to its title, not the main menu.
 - The main menu alone for 30 s goes to the title and a computer's match (`0xAE3A28`); held while waiting for a player.
 
-Checked on one PC, whole matches of 5:00 quarters, both sides pressing random buttons:
+Checked on one PC, whole matches with 1-minute quarters unless noted, both sides pressing random buttons:
 
 | Match | Ticks | Score | Result |
 |---|---|---|---|
 | clean | 34,685 | 3-0 | no difference, both back in the main menu |
 | 60-90 ms delay each way, 2% lost (ping about 200 ms) | over 45,000 | 5-0 | no difference to the final whistle, both left the end menu |
 | after an offline game on one side | 33,962 | 3-0 | no difference, both back in the main menu |
+| 5-minute quarters | 121,300 | 0-0 | no difference; stopped by the test's 45 minutes in the fourth quarter |
+| one side 16:9 with 149 other settings; 40-70 ms delay, 5% lost | 41,800 | 0-0 | no difference through four quarters, stopped in overtime |
 
 The lead comes from `NFL_NET_LEAD=3`: without it random play ends 0-0 and goes on in overtime. Quitting from the pause
 menu, closing the window and killing one copy all end the match for the other side, which can then play on offline. The

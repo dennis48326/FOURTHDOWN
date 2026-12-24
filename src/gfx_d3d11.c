@@ -42,6 +42,7 @@ extern ptrdiff_t g_xbox_mem_offset;
 extern void nfl_input_pump_event(const SDL_Event *e);   /* input_sdl.c */
 extern void nfl_escape_to_launcher(void);               /* main.c */
 extern void netplay_quit(void), netplay_frame(void);    /* netplay.inc */
+extern void net_overlay(ID3D11Device *dev, ID3D11DeviceContext *ctx, int w, int h);     /* net_overlay.cpp */
 
 /* ── Device ────────────────────────────────────────────────────────────── */
 
@@ -3202,6 +3203,7 @@ void gfx_present(void)
             }
         }
     }
+    net_overlay(s_dev, s_ctx, (int)s_sc_w, (int)s_sc_h);
     if (s_ps_mode == 3) pc_check(show);
     maybe_save_frame(show);
     /* NFL_WINDOW_SHOT=<frame>:<file.bmp>[|<frame>:<file.bmp>..] (up to 8): the

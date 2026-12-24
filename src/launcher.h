@@ -25,6 +25,10 @@ typedef struct {
     int  show_launcher;    /* launcher=   open the launcher when started by hand */
     char playbooks[2048];  /* playbook=   the books in use, <exe dir>\playbooks\<name>.pb (play_designer.inc), '|' between
                             *             them, one per team at most; "" = the game's own */
+    char online_name[16];  /* online_name=   what the other player sees */
+    int  online_port;      /* online_port=   UDP, hosting */
+    int  online_quarter;   /* online_quarter= minutes, hosting */
+    char online_recent[512]; /* online_recent= addresses joined before, '|' between them */
     int  playbook_all;     /* playbook_teams= own (0: only the teams they were made from) | all: the first one for the rest */
 } NflSettings;
 
@@ -74,10 +78,10 @@ const char *nfl_designer_team(const char *code);
 
 /* Runs the launcher in the game window (gfx_open done) until KICKOFF (1;
  * settings saved) or QUIT / the window closing (0).
- * NFL_LAUNCHER_TEST=<seconds>[:<page 0-4>] (testing): that page, KICKOFF by
+ * NFL_LAUNCHER_TEST=<seconds>[:<page 0-5>] (testing): that page, KICKOFF by
  * itself after that time; NFL_LAUNCHER_SHOT=<file.bmp>: its last frame.
- * NFL_LAUNCHER_MOUSE="<ms>:<move|down|up>:<x>:<y>,..." and "<ms>:type:<text>":
- * a scripted mouse (client pixels). */
+ * NFL_LAUNCHER_MOUSE="<ms>:<move|down|up>:<x>:<y>,...", "<ms>:type:<text>"
+ * and "<ms>:shot:<file.bmp>": a scripted mouse (client pixels). */
 int nfl_launcher_run(NflSettings *s);
 
 #ifdef __cplusplus

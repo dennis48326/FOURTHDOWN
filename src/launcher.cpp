@@ -1,7 +1,7 @@
 // The start-up launcher (see launcher.h): an ESPN broadcast-style front end drawn with Dear ImGui (SDL3 +
 // the renderer's Direct3D 11 device, gfx_d3d11.c) in the game window, before the game loads. Pages: GAME (the
 // game files, sound), DISPLAY (window, aspect ratio), GRAPHICS (antialiasing, anisotropic filtering),
-// CONTROLS (the keyboard map, pads found), PLAYBOOK (own plays, play_designer.inc). KICKOFF starts the game; settings live in nfl2k5.ini.
+// CONTROLS (the keyboard map, pads found), PLAYBOOK (own plays, play_designer.inc), ONLINE (online_page.inc). KICKOFF starts the game; settings live in nfl2k5.ini.
 #include "launcher.h"
 #include "play_library.hpp"
 
@@ -9,6 +9,7 @@ extern "C" {
 #include "gfx_d3d11.h"
 #include "keyboard.h"
 }
+#include "net_link.h"
 
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_dialog.h>
@@ -25,6 +26,7 @@ extern "C" {
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <future>
 #include <mutex>
 #include <string>
 #include <vector>
@@ -128,10 +130,11 @@ void check_game(GameCheck& c, const std::string& dir) {
 }
 
 // ---- State --------------------------------------------------------------------------------------------
-enum Page { PageGame, PageDisplay, PageGraphics, PageControls, PageBook, PageCount };
-const char* const kPageNames[PageCount] = {"GAME", "DISPLAY", "GRAPHICS", "CONTROLS", "PLAYBOOK"};
+enum Page { PageGame, PageDisplay, PageGraphics, PageControls, PageBook, PageOnline, PageCount };
+const char* const kPageNames[PageCount] = {"GAME", "DISPLAY", "GRAPHICS", "CONTROLS", "PLAYBOOK", "ONLINE"};
 const char* const kPageBlurbs[PageCount] = {"Game files and sound", "Window and aspect ratio",
-                                            "Antialiasing and texture filtering", "Keyboard and gamepads", "Design your own plays"};
+                                            "Antialiasing and texture filtering", "Keyboard and gamepads", "Design your own plays",
+                                            "Host a match or join one"};
 
 struct Launcher {
   NflSettings* s = nullptr;
@@ -518,6 +521,7 @@ static BOOL CALLBACK find_game_window(HWND w, LPARAM p) {
 }
 
 #include "play_designer.inc"
+#include "online_page.inc"
 
 // ---- The frame -----------------------------------------------------------------------------------------
 void draw_launcher(Launcher& l, double t, double testKickoffAt) {
@@ -568,12 +572,14 @@ void draw_launcher(Launcher& l, double t, double testKickoffAt) {
     case PageDisplay: page_display(l); break;
     case PageGraphics: page_graphics(l); break;
     case PageBook: page_book(l); break;
+    case PageOnline: page_online(l); break;
     default: page_controls(l); break;
   }
   ImGui::PopFont();
   ImGui::EndChild();
   }
 
+  const bool can = l.game.ok && !online_busy();  // (an online match starts the game itself)
   // the bottom bar: a summary, QUIT and KICKOFF
   {
     ImFont* f = pick(g_body, kBodySizes, 15 * g_s);
@@ -602,26 +608,27 @@ void draw_launcher(Launcher& l, double t, double testKickoffAt) {
     text_at(dl, qf, ImVec2(qp.x + (qs.x - qts.x) * 0.5f, qp.y + (qs.y - qts.y) * 0.5f), kWhite, "QUIT");
 
     ImGui::SetCursorScreenPos(kp);
-    ImGui::BeginDisabled(!l.game.ok);
+    ImGui::BeginDisabled(!can);
     if (ImGui::InvisibleButton("##kickoff", ks)) l.kickoff = true;
     ImGui::EndDisabled();
-    const bool kh = ImGui::IsItemHovered() && l.game.ok;
-    const float pulse = l.game.ok ? 0.5f + 0.5f * float(std::sin(t * 3.0)) : 0.0f;
+    const bool kh = ImGui::IsItemHovered() && can;
+    const float pulse = can ? 0.5f + 0.5f * float(std::sin(t * 3.0)) : 0.0f;
     dl->AddRectFilled(ImVec2(kp.x - 4 * g_s, kp.y - 4 * g_s), ImVec2(kp.x + ks.x + 4 * g_s, kp.y + ks.y + 4 * g_s),
                       U32(Rgb(0xe8, 0x24, 0x2e, 0.25f * pulse)), 5 * g_s);
-    dl->AddRectFilled(kp, ImVec2(kp.x + ks.x, kp.y + ks.y), U32(!l.game.ok ? Rgb(0x3a, 0x3e, 0x4b) : kh ? kRedHi : kRed), 3 * g_s);
+    dl->AddRectFilled(kp, ImVec2(kp.x + ks.x, kp.y + ks.y), U32(!can ? Rgb(0x3a, 0x3e, 0x4b) : kh ? kRedHi : kRed), 3 * g_s);
     const ImVec2 kts = big->CalcTextSizeA(big->FontSize, FLT_MAX, 0, "KICKOFF");
-    text_at(dl, big, ImVec2(kp.x + (ks.x - kts.x) * 0.5f, kp.y + (ks.y - kts.y) * 0.5f), l.game.ok ? kWhite : kGrey, "KICKOFF");
+    text_at(dl, big, ImVec2(kp.x + (ks.x - kts.x) * 0.5f, kp.y + (ks.y - kts.y) * 0.5f), can ? kWhite : kGrey, "KICKOFF");
   }
   ImGui::End();
 
   // keys: Enter = KICKOFF, gamepad Start too; Left / Right shoulders change page
-  if (l.game.ok && (ImGui::IsKeyPressed(ImGuiKey_GamepadStart, false) ||
+  if (can && (ImGui::IsKeyPressed(ImGuiKey_GamepadStart, false) ||
                     (ImGui::IsKeyPressed(ImGuiKey_Enter, false) && !ImGui::GetIO().WantTextInput)))
     l.kickoff = true;
   if (ImGui::IsKeyPressed(ImGuiKey_GamepadL1, false)) l.page = (l.page + PageCount - 1) % PageCount;
   if (ImGui::IsKeyPressed(ImGuiKey_GamepadR1, false)) l.page = (l.page + 1) % PageCount;
   if (testKickoffAt >= 0 && t >= testKickoffAt) l.kickoff = true;
+  online_frame(l);
   if (l.kickoff || l.quit) designer_save();
 }
 
@@ -640,6 +647,7 @@ extern "C" void nfl_settings_load(NflSettings* s) {
   s->aspect = NFL_ASPECT_4_3;
   s->msaa = 1; s->aniso = 1; s->scale = 0;
   s->audio = 1; s->show_launcher = 1;
+  std::strcpy(s->online_name, "Player"); s->online_port = NL_PORT; s->online_quarter = 5;
   std::ifstream f(ini_path());
   std::string line;
   while (std::getline(f, line)) {
@@ -658,6 +666,10 @@ extern "C" void nfl_settings_load(NflSettings* s) {
     else if (k == "audio") s->audio = n != 0;
     else if (k == "launcher") s->show_launcher = n != 0;
     else if (k == "playbook") std::snprintf(s->playbooks, sizeof s->playbooks, "%s", v.find_first_of("\\/:") == std::string::npos ? v.c_str() : "");
+    else if (k == "online_name") { if (!v.empty()) std::snprintf(s->online_name, sizeof s->online_name, "%s", v.c_str()); }
+    else if (k == "online_port") s->online_port = n >= 1024 && n <= 65535 ? n : NL_PORT;
+    else if (k == "online_quarter") s->online_quarter = std::clamp(n, 1, 15);
+    else if (k == "online_recent") std::snprintf(s->online_recent, sizeof s->online_recent, "%s", v.c_str());
     else if (k == "playbook_teams") s->playbook_all = v == "all";
   }
 }
@@ -681,6 +693,10 @@ extern "C" void nfl_settings_save(const NflSettings* s) {
   f << "launcher=" << (s->show_launcher ? 1 : 0) << "\n";
   f << "playbook=" << s->playbooks << "\n";
   f << "playbook_teams=" << (s->playbook_all ? "all" : "own") << "\n";
+  f << "online_name=" << s->online_name << "\n";
+  f << "online_port=" << s->online_port << "\n";
+  f << "online_quarter=" << s->online_quarter << "\n";
+  f << "online_recent=" << s->online_recent << "\n";
   f.close();
   std::error_code ec;
   if (f) std::filesystem::rename(tmp, ini_path(), ec);
@@ -706,6 +722,7 @@ extern "C" void nfl_settings_game_dir(const NflSettings* s, char* out, int size)
 }
 
 // NFL_LAUNCHER_MOUSE (launcher.h): the scripted mouse, on top of whatever SDL reported this frame.
+static std::string g_testShot;
 static void test_mouse(double t) {
   struct Ev { double at; std::string what; float x, y; };
   static std::vector<Ev> evs;
@@ -723,7 +740,7 @@ static void test_mouse(double t) {
         const std::size_t c1 = one.find(':'), c2 = one.find(':', c1 + 1);
         if (c1 == std::string::npos || c2 == std::string::npos) continue;
         Ev v{std::atof(one.c_str()) / 1000.0, one.substr(c1 + 1, c2 - c1 - 1), 0, 0};
-        if (v.what == "type") v.what += one.substr(c2);
+        if (v.what == "type" || v.what == "shot") v.what += one.substr(c2);
         else std::sscanf(one.c_str() + c2, ":%f:%f", &v.x, &v.y);
         evs.push_back(v);
       }
@@ -735,6 +752,7 @@ static void test_mouse(double t) {
   if (next < evs.size() && t >= evs[next].at) {
     const Ev& v = evs[next++];
     if (v.what.rfind("type:", 0) == 0) io.AddInputCharactersUTF8(v.what.c_str() + 5);
+    else if (v.what.rfind("shot:", 0) == 0) g_testShot = v.what.substr(5);
     else mx = v.x, my = v.y, button = v.what == "down" ? 1 : v.what == "up" ? 0 : -1;
   }
   io.AddMousePosEvent(mx, my);
@@ -767,6 +785,7 @@ extern "C" int nfl_launcher_run(NflSettings* s) {
     if (const char* c = std::strchr(lt, ':')) l.page = std::clamp(std::atoi(c + 1), 0, PageCount - 1);
     testQuit = std::strstr(lt, "quit") != nullptr;   // <s>:<page>:quit = QUIT instead of KICKOFF
   }
+  if (std::strstr(GetCommandLineA(), "--online")) l.page = PageOnline;  // back from an online match
   std::fprintf(stderr, "[launcher] open: game %s (%s)\n", l.game.dir.c_str(), l.game.ok ? l.game.title.c_str() : l.game.error.c_str());
 
   IMGUI_CHECKVERSION();
@@ -808,6 +827,7 @@ extern "C" int nfl_launcher_run(NflSettings* s) {
     ImGui::Render();
     gfx_ui_frame_begin();
     ImGui_ImplDX11_RenderDrawData(ImGui::GetDrawData());
+    if (!g_testShot.empty()) gfx_save_backbuffer_bmp(g_testShot.c_str()), g_testShot.clear();
     if (const char* shot = std::getenv("NFL_LAUNCHER_SHOT"); shot && testKickoffAt >= 0 && t + 0.1 >= testKickoffAt) {
       static bool saved = false;
       if (!saved && gfx_save_backbuffer_bmp(shot)) {
@@ -827,6 +847,7 @@ extern "C" int nfl_launcher_run(NflSettings* s) {
                  s->msaa, s->aniso, s->audio);
     return 1;
   }
+  online_close();
   std::fprintf(stderr, "[launcher] %s\n", closed ? "window closed" : "quit");
   return 0;
 }
