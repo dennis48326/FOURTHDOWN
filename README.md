@@ -7,36 +7,47 @@ Direct3D 11 for graphics and SDL3 for controllers.
 
 This repository holds no game files and no code made from them. You need your own copy of the game; the C code of the
 game itself (`src/recomp/gen`) is generated on your machine from its `default.xbe` and is never committed.
+(Steps run from a fresh clone on 2026-12-24; the generated code came out the same as the original's.)
 
-Folders side by side (the paths below assume this):
+You need Windows, Visual Studio with the C++ desktop tools, CMake 3.20 or later, Python 3.10 or later with
+`pip install capstone`, SDL3's Visual C++ development package (3.4.10 used here) and the Dear ImGui sources (1.91.9b).
+The commands are for PowerShell.
 
-    2K/nfl2k5        this repository
-    2K/xboxrecomp    the toolkit, with our changes
-    2K/analysis      a copy of this repository's analysis folder
-    2K/game_files    the files of your own disc (default.xbe and the folders beside it)
+1. In an empty folder, get the parts side by side:
 
-    git clone https://github.com/dennis48326/FOURTHDOWN.git nfl2k5
-    git clone https://github.com/sp00nznet/xboxrecomp.git
-    git -C xboxrecomp checkout e71693bb389e604cefd2f39dc35cc18b1a8ff5c2
-    git -C xboxrecomp apply ../nfl2k5/toolkit/xboxrecomp.patch
+       git clone https://github.com/dennis48326/FOURTHDOWN.git nfl2k5
+       git clone https://github.com/sp00nznet/xboxrecomp.git
+       git -C xboxrecomp checkout e71693bb389e604cefd2f39dc35cc18b1a8ff5c2
+       git -C xboxrecomp apply ../nfl2k5/toolkit/xboxrecomp.patch
+       Copy-Item -Recurse nfl2k5/analysis analysis
 
-CMake also needs an SDL3 package (`-DNFL_SDL3_DIR=<folder with SDL3Config.cmake>`) and the Dear ImGui sources
-(`-DNFL_IMGUI_DIR=<folder with imgui.cpp>`); their defaults are folders on the original machine.
+2. Unpack your own disc image into `game_files` beside them:
 
-## Build and run
+       cd xboxrecomp
+       py -3 -m tools.xiso unpack <disc image>.iso -o ../game_files
 
-Regenerate the C code (about 10 minutes; from `Q:\Claude\2K\xboxrecomp`):
+3. Generate the game's code (about 10 minutes; still in xboxrecomp):
 
-    py -3 -m tools.disasm ../game_files/default.xbe --text-only --extra-sections D3D,DSOUND,WMADEC,XGRPH,XNET,XONLINE,XPP,PSFD_I,PSFD_B,PSFD_P,PSFD00 --seed-functions ../analysis/seed_functions.json
-    py -3 -m tools.func_id ...; py -3 -m tools.abi_analysis ...
-    (cd .. && py -3 analysis/apply_xdk_names.py)
-    py -3 tools/ghidra_naming/merge_names.py --apply
-    py -3 ../analysis/prefix_crt_names.py
-    py -3 -m tools.recomp ../game_files/default.xbe --all --split 250 --gen-dir ../nfl2k5/src/recomp/gen --exclude-manual ../nfl2k5/src/d3d_hle.c
+       py -3 -m tools.disasm ../game_files/default.xbe --text-only --extra-sections "D3D,DSOUND,WMADEC,XGRPH,XNET,XONLINE,XPP,PSFD_I,PSFD_B,PSFD_P,PSFD00" --seed-functions ../analysis/seed_functions.json
+       py -3 -m tools.func_id ../game_files/default.xbe
+       py -3 -m tools.abi_analysis ../game_files/default.xbe
+       cd ..
+       py -3 analysis/apply_xdk_names.py
+       cd xboxrecomp
+       py -3 tools/ghidra_naming/merge_names.py --names-json ../analysis/ghidra_names.json --apply
+       py -3 ../analysis/prefix_crt_names.py
+       py -3 -m tools.recomp ../game_files/default.xbe --all --split 250 --gen-dir ../nfl2k5/src/recomp/gen --exclude-manual ../nfl2k5/src/d3d_hle.c
 
-Build: `cmake --build build --config RelWithDebInfo --parallel` (here). The exe runs from
-`build/RelWithDebInfo`; `game` there is a junction to `Q:\Claude\2K\game_files` (the game
-files are found next to the exe, or where the launcher's GAME page points).
+4. Build (about 15 minutes the first time, letting it finish: a stopped build can leave a broken file behind; later ones only what changed):
+
+       cd ../nfl2k5
+       cmake -S . -B build -DNFL_SDL3_DIR=<SDL3 folder>/cmake -DNFL_IMGUI_DIR=<Dear ImGui folder>
+       cmake --build build --config RelWithDebInfo --parallel --target nfl2k5
+
+5. Start `build/RelWithDebInfo/nfl2k5.exe` and choose the `game_files` folder on the launcher's GAME page. A folder or
+   junction named `game` next to the exe is found by itself.
+
+`analysis/ghidra_names.json` holds the names Ghidra gave 230 of the C runtime's functions, so Ghidra is not needed.
 
 ## Launcher
 
