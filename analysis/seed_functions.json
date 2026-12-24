@@ -1,0 +1,160 @@
+[
+ {
+  "start": "0x0044AD2B",
+  "note": "CRT initializer table at 0xA69994 (C++ static init)",
+  "observed": true
+ },
+ {
+  "start": "0x0044AD36",
+  "note": "CRT initializer table",
+  "observed": true
+ },
+ {
+  "start": "0x0044E7D0",
+  "note": "CRT initializer table",
+  "observed": true
+ },
+ {
+  "start": "0x0044E7DB",
+  "note": "CRT initializer table",
+  "observed": true
+ },
+ {
+  "start": "0x004DBB0D",
+  "note": "CRT initializer table",
+  "observed": true
+ },
+ {
+  "start": "0x004E3A31",
+  "note": "CRT initializer table",
+  "observed": true
+ },
+ {
+  "start": "0x004E3A61",
+  "note": "CRT initializer table",
+  "observed": true
+ },
+ {
+  "start": "0x004A21A5",
+  "note": "CRT initializer table at 0xA699B8"
+ },
+ {
+  "start": "0x004ABB52",
+  "note": "CRT initializer table at 0xA699E0"
+ },
+ {
+  "start": "0x004DA7E0",
+  "note": "XPP device-type table at 0x4DA5AC (controller driver)",
+  "observed": true
+ },
+ {
+  "start": "0x00058090",
+  "note": "function after a jump table, merged into the previous one; address taken by code (scan_tail_funcs.py)",
+  "observed": false
+ },
+ {
+  "start": "0x000A8880",
+  "note": "function after a jump table, merged into the previous one; address taken by code (scan_tail_funcs.py)",
+  "observed": false
+ },
+ {
+  "start": "0x00123B20",
+  "note": "function after a jump table, merged into the previous one; address taken by code (scan_tail_funcs.py)",
+  "observed": true
+ },
+ {
+  "start": "0x0028FFB0",
+  "note": "function after a jump table, merged into the previous one; address taken by code (scan_tail_funcs.py)",
+  "observed": false
+ },
+ {
+  "start": "0x00016856",
+  "note": "CRT thread notification routine (stored at 0xAFA15C by 0x16094, called on thread create/exit); follows a function with no gap",
+  "observed": true
+ },
+ {
+  "start": "0x001ABF30",
+  "note": "callback passed in ecx by 0x212B17 / 0x212C1B to 0x214B90; after the padding that ends 0x1ABF00 (play-test 2026-12-21: 132 unresolved calls)",
+  "observed": true
+ },
+ {
+  "start": "0x002F5690",
+  "note": "code after the jump table at 0x2F5680 (0x2F5620 jmp [eax*4 + 0x2F5680]); play-test 2026-12-21: 62 unresolved calls",
+  "observed": true
+ },
+ {
+  "start": "0x002F5680",
+  "note": "jump table of 0x2F5620 (two entries + index bytes), not code",
+  "not_function": true
+ },
+ {
+  "start": "0x0004A790",
+  "note": "callback: 0x4A950 / 0x4AA20 pass it in ecx (mov ecx, 0x4A790); gap scan 2026-12-21",
+  "observed": true
+ },
+ {
+  "start": "0x001AC010",
+  "note": "callback: 0x212B75 passes it in ecx to 0x214B90 (like 0x1ABF30); gap scan 2026-12-21",
+  "observed": true
+ },
+ {
+  "start": "0x003D7780",
+  "note": "thread start routine pushed for CreateThread at 0x3D77A2; swallowed by 0x3D7740 (ends in ExitThread)",
+  "observed": true
+ },
+ {
+  "start": "0x0041BB7F",
+  "note": "CRT _beginthread start routine pushed at 0x41BC48; swallowed by 0x41BB75 (ends in ExitThread)",
+  "observed": true
+ },
+ {
+  "start": "0x00375908",
+  "note": "CRT x87 sinh/cosh/tanh/exp case routine: pointer in the tables at 0xAF114A..0xAF11E6, reached by jmp [ebx] in 0x375E7C",
+  "observed": true
+ },
+ {
+  "start": "0x00375921",
+  "note": "CRT x87 sinh/cosh/tanh/exp case routine: pointer in the tables at 0xAF114A..0xAF11E6, reached by jmp [ebx] in 0x375E7C",
+  "observed": true
+ },
+ {
+  "start": "0x0037595A",
+  "note": "CRT x87 sinh/cosh/tanh/exp case routine: pointer in the tables at 0xAF114A..0xAF11E6, reached by jmp [ebx] in 0x375E7C",
+  "observed": true
+ },
+ {
+  "start": "0x0037597C",
+  "note": "CRT x87 sinh/cosh/tanh/exp case routine: pointer in the tables at 0xAF114A..0xAF11E6, reached by jmp [ebx] in 0x375E7C",
+  "observed": true
+ },
+ {
+  "start": "0x00375989",
+  "note": "CRT x87 sinh/cosh/tanh/exp case routine: pointer in the tables at 0xAF114A..0xAF11E6, reached by jmp [ebx] in 0x375E7C",
+  "observed": true
+ },
+ {
+  "start": "0x003759A9",
+  "note": "CRT x87 sinh/cosh/tanh/exp case routine: pointer in the tables at 0xAF114A..0xAF11E6, reached by jmp [ebx] in 0x375E7C",
+  "observed": true
+ },
+ {
+  "start": "0x00375C95",
+  "note": "CRT x87 sinh/cosh/tanh/exp case routine: pointer in the tables at 0xAF114A..0xAF11E6, reached by jmp [ebx] in 0x375E7C",
+  "observed": true
+ },
+ {
+  "start": "0x00375DC5",
+  "note": "CRT x87 sinh/cosh/tanh/exp case routine: pointer in the tables at 0xAF114A..0xAF11E6, reached by jmp [ebx] in 0x375E7C",
+  "observed": true
+ },
+ {
+  "start": "0x00375F78",
+  "note": "CRT x87 sinh/cosh/tanh/exp case routine: pointer in the tables at 0xAF114A..0xAF11E6, reached by jmp [ebx] in 0x375E7C",
+  "observed": true
+ },
+ {
+  "start": "0x00375F8E",
+  "note": "CRT x87 sinh/cosh/tanh/exp case routine: pointer in the tables at 0xAF114A..0xAF11E6, reached by jmp [ebx] in 0x375E7C",
+  "observed": true
+ }
+]
