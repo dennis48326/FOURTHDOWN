@@ -189,6 +189,25 @@ static void np_user(uint32_t at, const NlPlayer *p, int side)
     MEM32(at + 0x24) = 0x00090000u;
 }
 
+/* We and the other player. The game knows the players of a match by their names: two of the same name and each side takes a
+ * press for its own player's only, so that one skips a scene before the other. The guest's then gets a 2, on both sides. */
+static void np_players(NlPlayer *me, NlPlayer *peer)
+{
+    NlPlayer *guest = nl_is_host() ? peer : me;
+    int i, n = 0;
+    nl_me(me);
+    nl_peer(peer);
+    for (i = 0; i < 15; ++i) {
+        const int a = me->name[i], b = peer->name[i];
+        if ((a >= 'A' && a <= 'Z' ? a + 32 : a) != (b >= 'A' && b <= 'Z' ? b + 32 : b)) return;
+        if (!a) break;
+        ++n;
+    }
+    if (n == 15) --n;
+    guest->name[n] = guest->name[n] == '2' ? '3' : '2';
+    guest->name[n + 1] = 0;
+}
+
 /* Our own settings, to have them back after the match: the host's count there. */
 #define NP_SETTINGS 0x00E5FF84u
 static void np_keep(void)
@@ -204,8 +223,7 @@ static void np_agreement(void)
     const char *quarter = getenv("NFL_NET_QUARTER");
     NlPlayer me, peer;
     int side;
-    nl_me(&me);
-    nl_peer(&peer);
+    np_players(&me, &peer);
     np_keep();
     memset((void *)XBOX_PTR(a), 0, NL_AGREEMENT);
     if (quarter) MEM32(0xE6000C) = strtoul(quarter, NULL, 0) & 31;
@@ -270,8 +288,7 @@ static void np_begin(uint32_t ctx)
 {
     uint8_t agreed[NL_AGREEMENT];
     NlPlayer me, peer;
-    nl_me(&me);
-    nl_peer(&peer);
+    np_players(&me, &peer);
     np_start(!nl_is_host(), ctx);
     cp_call(sub_002A0BB0, NP_AGREED + 0x190, 0);                /* what the game puts back afterwards (0x2A0D10); np_end the rest */
     nl_agreed(agreed);

@@ -5,7 +5,6 @@ extern "C" void netplay_me(NlPlayer* me, const char* name, const char* game_dir)
 
 struct Online {
   std::string asked;         // the server ld_... was last asked about
-  double typed = 0;          // when the server's address changed
   std::future<int> opening;  // reads the game files, looks the address up
   bool failed = false;       // the last nl_open
   double connectedAt = -1;
@@ -81,15 +80,9 @@ bool server_account(NflSettings& s, float label) {
   char name[16] = "", why[256] = "";
   const std::string server = s.online_server;
   if (server != g_o.asked) {
-    if (server.empty()) { g_o.asked = server; ld_stop(); return false; }
-    if (!g_o.typed) g_o.typed = now_s();
-    if (ImGui::IsAnyItemActive()) g_o.typed = now_s();
-    if (now_s() - g_o.typed < 0.8) return false;
-    g_o.typed = 0;
     g_o.asked = server;
     ld_ask(server.c_str());
   }
-  if (server.empty()) return false;
   const LdState st = ld_state();
   ld_explain(why, sizeof why);
   if (st == LD_LINKED) {
@@ -204,15 +197,11 @@ void page_online(Launcher& l) {
   ImGui::TextColored(kGreyDim, theirs ? "Your Discord name" : "The other player sees it");
   const bool ready = l.game.ok && s.online_name[0];
 
-  ImGui::AlignTextToFramePadding();
-  ImGui::TextColored(kGrey, "Server");
-  ImGui::SameLine(label);
-  ImGui::SetNextItemWidth(280 * g_s);
-  ImGui::InputTextWithHint("##server", "none", s.online_server, sizeof s.online_server, ImGuiInputTextFlags_CharsNoBlank);
-  ImGui::SameLine(0, 24 * g_s);
-  const bool play = s.online_server[0] && (theirs || ld_state() == LD_NAMES);
-  ImGui::TextColored(play ? kGold : kGreyDim, play ? "KICKOFF, then XBOX LIVE in the main menu" : "For the game's XBOX LIVE menu");
   theirs = server_account(s, label);
+  if (theirs || ld_state() == LD_NAMES) {
+    ImGui::SetCursorPosX(ImGui::GetCursorPosX() + label);
+    ImGui::TextColored(kGold, "KICKOFF, then XBOX LIVE in the main menu");
+  }
   ImGui::Dummy(ImVec2(1, 6 * g_s));
 
   heading("HOST");

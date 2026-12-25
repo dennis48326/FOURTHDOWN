@@ -341,8 +341,8 @@ void ll_explain(char *text, int room) { ll_explain_why(L.why, text, room); }
 void ll_explain_why(int why, char *text, int room)
 {
     switch (why) {
-    case LV_NO_ANSWER: snprintf(text, room, "The server does not answer. Check its address on the launcher's ONLINE page, and that it is running."); break;
-    case LV_NO_ADDRESS: snprintf(text, room, "The server's address was not found: %s", L.address); break;
+    case LV_NO_ANSWER: snprintf(text, room, "The server does not answer. It may be down; try again later."); break;
+    case LV_NO_ADDRESS: snprintf(text, room, "The server was not found (%s). Is this PC connected to the internet?", L.address); break;
     case LV_OTHER_VERSION: snprintf(text, room, "The server is of another version than this port."); break;
     case LV_NAME_TAKEN: snprintf(text, room, "The name %s belongs to somebody else on this server. Choose another one on the launcher's ONLINE page.", L.name); break;
     case LV_BAD_NAME: snprintf(text, room, "The server does not take the name %s. Choose another one on the launcher's ONLINE page.", L.name); break;

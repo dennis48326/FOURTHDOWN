@@ -319,7 +319,7 @@ void sub_00299230(void) { if (!live_on()) { sub_00299230_gen(); return; } LV_DON
 void sub_002A7420(void) { if (!live_on()) { sub_002A7420_gen(); return; } MEM32(0xC8AF58) = 1; RET(1); }
 
 /* To the Xbox's own menu, to manage accounts and the network: that is the launcher here. */
-static void lv_dashboard(void) { np_say("Your name and the server are on the launcher's ONLINE page (Escape)."); }
+static void lv_dashboard(void) { np_say("Your account is on the launcher's ONLINE page (Escape)."); }
 void sub_0029A2E0(void) { if (!live_on()) { sub_0029A2E0_gen(); return; } lv_dashboard(); RET(0); }
 void sub_0029B6D0(void) { if (!live_on()) { sub_0029B6D0_gen(); return; } lv_dashboard(); RET(0); }
 

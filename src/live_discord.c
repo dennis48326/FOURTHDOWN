@@ -386,11 +386,11 @@ void ld_explain(char *text, int room)
     case LD_W_PORT: snprintf(text, room, "Another program on this PC uses TCP port %d. Is a second launcher open?", LV_DISCORD_PORT); break;
     case LD_W_TIME: snprintf(text, room, "Discord's page was not answered in time."); break;
     case LV_NO_DISCORD: snprintf(text, room, "Discord did not confirm the sign-in. Try again."); break;
-    case LV_WRONG_ADDRESS: snprintf(text, room, "To sign in with Discord, enter the server's official address."); break;
+    case LV_WRONG_ADDRESS: snprintf(text, room, "The server does not accept this address for the Discord sign-in."); break;
     case LV_LATER: snprintf(text, room, "The server takes no more sign-ins from here for now. Try again later."); break;
     case LV_BANNED: snprintf(text, room, "This account may not play on this server."); break;
-    case LV_NO_ANSWER: snprintf(text, room, "The server does not answer."); break;
-    case LV_NO_ADDRESS: snprintf(text, room, "There is no server at this address."); break;
+    case LV_NO_ANSWER: snprintf(text, room, "The server does not answer. It may be down."); break;
+    case LV_NO_ADDRESS: snprintf(text, room, "The server was not found. Is this PC online?"); break;
     default: ll_explain_why(s_why, text, room);
     }
 }

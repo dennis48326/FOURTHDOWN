@@ -648,7 +648,7 @@ extern "C" void nfl_settings_load(NflSettings* s) {
   s->aspect = NFL_ASPECT_4_3;
   s->msaa = 1; s->aniso = 1; s->scale = 0;
   s->audio = 1; s->show_launcher = 1;
-  std::strcpy(s->online_name, "Player"); s->online_port = NL_PORT; s->online_quarter = 5;
+  std::strcpy(s->online_name, "Player"); std::strcpy(s->online_server, NFL_SERVER); s->online_port = NL_PORT; s->online_quarter = 5;
   std::ifstream f(ini_path());
   std::string line;
   while (std::getline(f, line)) {
@@ -670,7 +670,7 @@ extern "C" void nfl_settings_load(NflSettings* s) {
     else if (k == "online_name") { if (!v.empty()) std::snprintf(s->online_name, sizeof s->online_name, "%s", v.c_str()); }
     else if (k == "online_port") s->online_port = n >= 1024 && n <= 65535 ? n : NL_PORT;
     else if (k == "online_quarter") s->online_quarter = std::clamp(n, 1, 15);
-    else if (k == "online_server") std::snprintf(s->online_server, sizeof s->online_server, "%s", v.c_str());
+    else if (k == "server_override" && !v.empty()) std::snprintf(s->online_server, sizeof s->online_server, "%s", v.c_str());
     else if (k == "online_recent") std::snprintf(s->online_recent, sizeof s->online_recent, "%s", v.c_str());
     else if (k == "playbook_teams") s->playbook_all = v == "all";
   }
@@ -698,7 +698,7 @@ extern "C" void nfl_settings_save(const NflSettings* s) {
   f << "online_name=" << s->online_name << "\n";
   f << "online_port=" << s->online_port << "\n";
   f << "online_quarter=" << s->online_quarter << "\n";
-  f << "online_server=" << s->online_server << "\n";
+  if (std::strcmp(s->online_server, NFL_SERVER)) f << "server_override=" << s->online_server << "\n";
   f << "online_recent=" << s->online_recent << "\n";
   f.close();
   std::error_code ec;

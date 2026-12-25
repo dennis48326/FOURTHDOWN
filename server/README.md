@@ -13,7 +13,11 @@ allow that, the server passes its packets on (about 6 KB/s for each player). It 
 It prints the address that players in your own network enter. Ctrl+C stops it. If Windows asks, let it through the
 firewall. The players' names and records are in the folder `server_data`, made where you start it.
 
-Each player opens the launcher's ONLINE page, types the server's address, presses KICKOFF and chooses XBOX LIVE in the main menu.
+The game's server is built in: `majesticjupiter.com` (`NFL_SERVER` in `src/launcher.h`). For another one, close the game and add a line
+`server_override=<address[:port]>` to `nfl2k5.ini` next to it. That also helps in the server's own home, where many routers do not
+let the outside name through: give the server PC's own address there.
+
+Each player opens the launcher's ONLINE page, presses KICKOFF and chooses XBOX LIVE in the main menu.
 Who a player is, the server can find out in two ways:
 
 - **With Discord** (below): the player presses SIGN IN WITH DISCORD on the ONLINE page, once on each PC. Best for a server open to anybody.

@@ -58,7 +58,7 @@ whether the launcher shows at start), DISPLAY (aspect ratio, windowed / full scr
 size), GRAPHICS (antialiasing, anisotropic filtering), CONTROLS (the keyboard map, pads
 found), PLAYBOOK (own plays: see "Play designer"), ONLINE (see "Play online"). KICKOFF (or Enter / Start) starts the game. Settings: `nfl2k5.ini` next to the exe
 (`game= fullscreen= window=WxH aspect=4:3|16:9|stretch resolution=auto|1..8 msaa=1|2|4|8
-aniso=1|2|4|8|16 audio= launcher= playbook=<name>|<name>... playbook_teams=own|all online_name= online_port= online_quarter=<minutes> online_recent=<address>|<address>...`), applied as environment variables:
+aniso=1|2|4|8|16 audio= launcher= playbook=<name>|<name>... playbook_teams=own|all online_name= online_port= online_quarter=<minutes> server_override=<address[:port]> online_recent=<address>|<address>...`), applied as environment variables:
 
 - Resolution: `NFL_RENDER_SCALE=<n>|auto`. Every render target is made n times the size the
   game asked for (640x480 or 720x480); the game keeps its own coordinates (the vertex shader
@@ -389,14 +389,17 @@ Launcher page ONLINE: two PCs on one network play a match, without Xbox Live or 
 - The connection opened in the launcher stays open while the game loads (`src/net_link.c`, a thread of its own). Whoever leaves
   before the match: the host waits for somebody again, the guest is told.
 - Tests: `NFL_NET_FAKE=version|game|data`, `NFL_NET_SCRAMBLE=1` (one side: other settings than usual), `NFL_LAUNCHER_MOUSE`.
+- The game knows the players of a match by their names; two of the same name fell out of step (one side skipped a scene before the
+  other). The guest's name then gets a 2 on both sides (`np_players`).
 - Known: without a saved profile the game opens its name keyboard in the main menu; the match starts over it, and it cannot
   be filled in while waiting.
 
 ## Our own server instead of Xbox Live (2026-12-24)
 
 `fourthdown-server` (built with the game, or alone and for Linux from `server/`; its guide is `server/README.md`) answers what the
-game asked Xbox Live. Launcher page ONLINE: the server's address, a name or SIGN IN WITH DISCORD (what the server wants), KICKOFF, then XBOX LIVE in the main menu. The menus are the
-game's own, unchanged. HOST and JOIN above work without a server as before.
+game asked Xbox Live. Launcher page ONLINE: SIGN IN WITH DISCORD (or a name, if the server wants no more), KICKOFF, then XBOX LIVE in the main menu. The menus are the
+game's own, unchanged. HOST and JOIN above work without a server as before. The server is
+`majesticjupiter.com` (`NFL_SERVER` in `src/launcher.h`); `server_override=<address[:port]>` in `nfl2k5.ini` uses another.
 
 - Works: sign-in, Quick Match, OptiMatch, Create Match, the challenge, friends, invitations, the player's card, records of ranked
   matches, signing out and in, pausing and leaving a match, coming back to the menus afterwards.
