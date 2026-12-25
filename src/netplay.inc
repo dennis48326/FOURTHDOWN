@@ -17,6 +17,7 @@
 #define NP_SOCKET   0x00BB7A08u         /* the game's match socket */
 #define NP_PEER     0x0100007Fu         /* the other side's address, as far as the game knows */
 #define NP_PORT     32000u
+#define LV_CHALLENGE 0x00C88A30u        /* the game's socket for challenges (live.inc) */
 #define NP_AGREED   0x00C893A0u         /* the agreement: two times four users, two players, settings, seed (0x12C390) */
 #define NP_OWN      0x00BB81C8u         /* our four users of 0x30 bytes: name, number, flags */
 #define NP_OTHER    0x00BB8288u         /* the other side's */
@@ -36,6 +37,12 @@ static struct {
     NlChecks batch;
     ULONGLONG told;
 } s_np;
+static int s_np_live;                   /* the match is one of a server's (live.inc) */
+static int live_on(void);
+static int lv_socket(uint32_t s);
+static uint32_t lv_tell(uint32_t to, const void *data, uint32_t bytes);
+static uint32_t lv_told(uint32_t to, uint32_t room, uint32_t from, uint32_t port);
+static void live_left(void);
 static ULONGLONG s_np_last;             /* when a menu last ran */
 static const char *const np_names[NL_CHECKS] = {"random numbers", "play state", "ball", "players", "clocks", "settings"};
 
@@ -69,26 +76,27 @@ static int np_sound(const uint8_t *b, int n)
 /* The match socket: open (0x3D1350, ecx = its five words; address, port, where to), close, send, receive. */
 static void np_open(void (*own)(void))
 {
-    const uint32_t s = g_ecx;
-    if (!np_on()) { own(); return; }
-    MEM32(s) = s == NP_SOCKET ? 1 : 0xFFFFFFFF;
+    const uint32_t s = g_ecx, ok = s == NP_SOCKET || (live_on() && lv_socket(s));
+    if (!np_on() && !live_on()) { own(); return; }
+    MEM32(s) = ok ? 1 : 0xFFFFFFFF;
     MEM32(s + 4) = MEM32(s + 8) = MEM32(s + 12) = MEM32(s + 16) = 0;
-    g_eax = s == NP_SOCKET;
+    g_eax = ok;
     RET(3);
 }
 void sub_003D1350(void) { np_open(sub_003D1350_gen); }
 void sub_003D13B0(void) { np_open(sub_003D13B0_gen); }
 void sub_003D1410(void)
 {
-    if (!np_on()) { sub_003D1410_gen(); return; }
+    if (!np_on() && !live_on()) { sub_003D1410_gen(); return; }
     MEM32(g_ecx) = 0xFFFFFFFF;
     RET(0);
 }
 void sub_003D1490(void)                 /* edx data; length, address, port */
 {
     const uint32_t bytes = MEM32(g_esp + 4);
-    if (!np_on()) { sub_003D1490_gen(); return; }
-    g_eax = g_ecx == NP_SOCKET && bytes <= 1024 && nl_send((const void *)XBOX_PTR(g_edx), (int)bytes) ? bytes : 0;
+    if (!np_on() && !live_on()) { sub_003D1490_gen(); return; }
+    if (live_on() && g_ecx == LV_CHALLENGE) g_eax = lv_tell(MEM32(g_esp + 8), (const void *)XBOX_PTR(g_edx), bytes);
+    else g_eax = np_on() && g_ecx == NP_SOCKET && bytes <= 1024 && nl_send((const void *)XBOX_PTR(g_edx), (int)bytes) ? bytes : 0;
     RET(3);
 }
 void sub_003D1520(void)                 /* edx room; its size, where the sender's address and port go */
@@ -96,14 +104,15 @@ void sub_003D1520(void)                 /* edx room; its size, where the sender'
     const uint32_t room = MEM32(g_esp + 4), from = MEM32(g_esp + 8), port = MEM32(g_esp + 12);
     uint8_t b[1100];
     int n = 0;
-    if (!np_on()) { sub_003D1520_gen(); return; }
-    if (g_ecx == NP_SOCKET)
+    if (!np_on() && !live_on()) { sub_003D1520_gen(); return; }
+    if (live_on() && g_ecx == LV_CHALLENGE) { g_eax = lv_told(g_edx, room, from, port); RET(3); return; }
+    if (np_on() && g_ecx == NP_SOCKET)
         while ((n = nl_recv(b, sizeof b)) > 0) {
             if ((uint32_t)n <= room && np_sound(b, n)) break;
         }
     if (n > 0) {
         memcpy((void *)XBOX_PTR(g_edx), b, n);
-        if (from) MEM32(from) = NP_PEER;
+        if (from) MEM32(from) = s_np_live ? MEM32(0xBB8020) : NP_PEER;
         if (port) MEM16(port) = (uint16_t)NP_PORT;
     }
     g_eax = n > 0 ? n : 0;
@@ -111,15 +120,15 @@ void sub_003D1520(void)                 /* edx room; its size, where the sender'
 }
 
 /* Is the cable in; how is the sign-in; close or open the Xbox Live session to somebody; send the profile. */
-void sub_00045F20(void) { if (!np_on()) { sub_00045F20_gen(); return; } MEM32(0xB122B0) = 1; RET(0); }
-void sub_0012C7F0(void) { if (!np_on()) { sub_0012C7F0_gen(); return; } g_eax = 1; RET(0); }
-void sub_0029FDD0(void) { if (!np_on()) { sub_0029FDD0_gen(); return; } RET(0); }
-void sub_0012A2F0(void) { if (!np_on()) { sub_0012A2F0_gen(); return; } RET(0); }
+void sub_00045F20(void) { if (!np_on() && !live_on()) { sub_00045F20_gen(); return; } MEM32(0xB122B0) = 1; RET(0); }
+void sub_0012C7F0(void) { if (!np_on() || s_np_live) { sub_0012C7F0_gen(); return; } g_eax = 1; RET(0); }
+void sub_0029FDD0(void) { if (!np_on() || s_np_live) { sub_0029FDD0_gen(); return; } RET(0); }
+void sub_0012A2F0(void) { if (!np_on() && !live_on()) { sub_0012A2F0_gen(); return; } RET(0); }
 
 /* Is the player on this pad (ecx) signed in? After the final whistle only those may use the menu. */
 void sub_0029A570(void)
 {
-    if (!np_on()) { sub_0029A570_gen(); return; }
+    if (!np_on() || s_np_live) { sub_0029A570_gen(); return; }
     g_eax = !g_ecx;
     RET(0);
 }
@@ -238,17 +247,12 @@ static void np_scramble(void)
     np_log("%u settings changed for the test\n", n);
 }
 
-/* Into the online part of the game, as its menus would (0x146ED0), and on to the match (0x129780): the next frame's
- * 0x12D900 starts it (0x12D3A0). */
-static void np_begin(uint32_t ctx)
+/* What a match needs on both sides, whichever way it came about; the agreement is there. */
+static void np_start(int side, uint32_t ctx)
 {
-    uint8_t agreed[NL_AGREEMENT];
-    NlPlayer me, peer;
-    nl_me(&me);
-    nl_peer(&peer);
     np_keep();
     np_scramble();
-    s_np.side = !nl_is_host();
+    s_np.side = side;
     s_np.state = NP_MATCH;
     s_np.lost = s_np.differ = 0;
     s_np.tick = 0; s_np.led = 0;
@@ -257,10 +261,21 @@ static void np_begin(uint32_t ctx)
     cp_call(sub_00083020, 0, 0);                                /* what the commentators remember of an earlier match: they choose
                                                                  * their lines with the random numbers of the match */
     memset((void *)XBOX_PTR(0xBE5B70), 0, 12);                  /* the ball still lies where the last match left it */
+    cp_call(sub_000C0110, ctx, 0);                              /* both with the rosters of the disc */
+}
+
+/* Into the online part of the game, as its menus would (0x146ED0), and on to the match (0x129780): the next frame's
+ * 0x12D900 starts it (0x12D3A0). */
+static void np_begin(uint32_t ctx)
+{
+    uint8_t agreed[NL_AGREEMENT];
+    NlPlayer me, peer;
+    nl_me(&me);
+    nl_peer(&peer);
+    np_start(!nl_is_host(), ctx);
     cp_call(sub_002A0BB0, NP_AGREED + 0x190, 0);                /* what the game puts back afterwards (0x2A0D10); np_end the rest */
     nl_agreed(agreed);
     memcpy((void *)XBOX_PTR(NP_AGREED), agreed, NL_AGREEMENT);
-    cp_call(sub_000C0110, ctx, 0);                              /* both with the rosters of the disc */
     memset((void *)XBOX_PTR(NP_OWN), 0, 0xC0);
     memset((void *)XBOX_PTR(NP_OTHER), 0, 0xC0);
     np_user(NP_OWN, &me, s_np.side);
@@ -295,7 +310,7 @@ static void np_say(const char *text)
 }
 
 /* The connection was opened, by the launcher or by us, and the match has not begun. */
-static int np_calling(void) { return s_np.state == NP_CALLING || (s_np.state == NP_NO && nl_state() != NL_CLOSED); }
+static int np_calling(void) { return !s_np_live && (s_np.state == NP_CALLING || (s_np.state == NP_NO && nl_state() != NL_CLOSED)); }
 /* Custom plays, the designer's tests and its live view: not from here until the match is over. */
 int netplay_seen(void) { return s_np.state || nl_state() != NL_CLOSED; }     /* online since the start of the program? */
 int netplay_busy(void) { return np_calling() || s_np.state == NP_MATCH; }
@@ -335,14 +350,37 @@ int netplay_text(char *head, char *line, int room)
     return 1;
 }
 
+static void np_report(void)
+{
+    char text[256];
+    int i;
+    nl_stats(text, sizeof text);
+    np_log("the online match is over after %u ticks; %s\n", s_np.tick, text);
+    for (i = 0; i < (int)NL_CHECKS; ++i)
+        if (s_np.bad[i]) np_log("  %s: %d differ, first at tick %u\n", np_names[i], s_np.bad[i], s_np.first[i]);
+    if (!s_np.differ) np_log("  the two matches were the same\n");
+}
+static void np_restore(void)
+{
+    if (s_np.kept) memcpy((void *)XBOX_PTR(NP_SETTINGS), s_np.own_settings, sizeof s_np.own_settings);
+    s_np.kept = 0;
+}
+
 /* The match is over and its screens are gone: from here on Xbox Live's functions are the game's own again. After a lost
  * connection the game goes to its title, from where it may start a match of the computer's, so this does not wait for
  * the main menu; the rest of the clean-up does. */
 static void np_leave(void)
 {
     if (s_np.state != NP_MATCH) return;
-    np_log("the online match is over\n");
+    np_report();
     nl_close();
+    if (s_np_live) {                    /* the online menus go on */
+        np_restore();
+        s_np_live = 0;
+        s_np.state = NP_NO;
+        live_left();
+        return;
+    }
     MEM32(0xBB7F44) = 0;
     s_np.state = NP_LEFT;
     np_say("The online match is over. Escape: back to the launcher.");
@@ -364,21 +402,15 @@ void netplay_frame(void)
 static void np_end(uint32_t ctx)
 {
     void sub_000F3500(void);
-    char text[256];
-    int i;
     np_leave();
-    nl_stats(text, sizeof text);
-    np_log("back in the main menu after %u ticks; %s\n", s_np.tick, text);
-    for (i = 0; i < (int)NL_CHECKS; ++i)
-        if (s_np.bad[i]) np_log("  %s: %d differ, first at tick %u\n", np_names[i], s_np.bad[i], s_np.first[i]);
-    if (!s_np.differ) np_log("  the two matches were the same\n");
+    if (s_np.state != NP_LEFT) return;
+    np_log("back in the main menu\n");
     cp_call(sub_00128D90, 0, 0);
     cp_call(sub_00146850, 0, 0);
     cp_call(sub_000F3500, ctx, 0);
     MEM32(0xBB7F40) = MEM32(0xBB7F44) = 0;
     cp_call(sub_000C0110, ctx, 0);
-    if (s_np.kept) memcpy((void *)XBOX_PTR(NP_SETTINGS), s_np.own_settings, sizeof s_np.own_settings);
-    s_np.kept = 0;
+    np_restore();
     s_np.state = NP_ENDED;
 }
 
@@ -426,6 +458,10 @@ void netplay_me(NlPlayer *me, const char *name, const char *game_dir)
         if (e && !strcmp(e, "data")) ++me->data;
     }
 }
+
+/* The same without reading the files once more. */
+static NlPlayer s_np_me;
+static void netplay_me_again(NlPlayer *me) { *me = s_np_me; }
 
 const char *nfl_game_dir(void);         /* main.c */
 static ULONGLONG s_np_start;
@@ -515,6 +551,10 @@ static void np_score(uint32_t *sum)
         s_np.led = 1;
         MEM32(a) += lead;
         if (skip) MEM32(0xE602C4) = skip;
+    }
+    if (lead && s_np.led) {                                     /* (the statistics too: they say who has won) */
+        const uint32_t st = MEM32(0xB72A58);
+        if (st) MEM32(st + 0x254) = lead;
     }
     if (clock && PT_STATE == 14 && c && MEMF(c + 0x10) > clock) MEMF(c + 0x10) = clock;
     *sum = st_hash(st_hash(st_hash(*sum, a, 8), b, 8), 0xE602C4, 4);

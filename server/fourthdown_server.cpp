@@ -1,0 +1,928 @@
+// The meeting point for online matches: what Xbox Live did for the game (README.md here). It knows the players' names, their
+// friends and records, keeps the list of open matches, passes challenges and invitations on, and brings two PCs together
+// for a match. The match itself runs between the two PCs; only when they cannot reach each other its packets go through here.
+// One UDP port, one thread, no game files. Windows and Linux.
+#include <algorithm>
+#include <chrono>
+#include <csignal>
+#include <cstdarg>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <ctime>
+#include <filesystem>
+#include <fstream>
+#include <map>
+#include <memory>
+#include <random>
+#include <set>
+#include <sstream>
+#include <string>
+#include <vector>
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <winsock2.h>
+#include <ws2tcpip.h>
+#include <windows.h>
+#include <iphlpapi.h>
+using Socket = SOCKET;
+#else
+#include <arpa/inet.h>
+#include <fcntl.h>
+#include <ifaddrs.h>
+#include <netinet/in.h>
+#include <poll.h>
+#include <sys/socket.h>
+#include <unistd.h>
+using Socket = int;
+#endif
+#include "live_proto.h"
+
+namespace fs = std::filesystem;
+using u8 = uint8_t;
+using u32 = uint32_t;
+using u64 = uint64_t;
+using Bytes = std::vector<u8>;
+
+namespace {
+
+constexpr u32 kMatchMagic = 0x4B354E46;    // "FN5K": the packets of a match (net_link.c), passed on when need be
+constexpr u64 kXuidBase = 0x0009000000000000ull;
+constexpr u64 kSilence = 40000;            // ms without a word: gone
+constexpr u64 kMatchIdle = 60000;
+constexpr size_t kFriends = 100, kStats = 400, kSessionAttrs = 1000, kCallers = 50000;
+
+struct Options {
+  int port = LV_PORT;
+  std::string bind, data = "server_data", name = "FOURTHDOWN";
+  size_t players = 200, accounts = 20000;
+  bool closed = false, verbose = false;
+} g_opt;
+
+volatile std::sig_atomic_t g_stop = 0;
+Socket g_socket;
+
+u64 now_ms() {
+  using namespace std::chrono;
+  static const auto start = steady_clock::now();
+  return u64(duration_cast<milliseconds>(steady_clock::now() - start).count()) + 1000000;
+}
+
+void log(const char* format, ...) {
+  char when[32], text[512];
+  const std::time_t t = std::time(nullptr);
+  std::strftime(when, sizeof when, "%Y-%m-%d %H:%M:%S", std::localtime(&t));
+  va_list v;
+  va_start(v, format);
+  std::vsnprintf(text, sizeof text, format, v);
+  va_end(v);
+  std::printf("%s  %s\n", when, text);
+  std::fflush(stdout);
+}
+
+// Numbers nobody can guess: the system's (std::random_device is that with MSVC, libstdc++ and libc++).
+void random_bytes(void* to, size_t n) {
+  static std::random_device r;
+  u8* p = static_cast<u8*>(to);
+  for (size_t i = 0; i < n; ++i) p[i] = u8(r());
+}
+u64 random64() { u64 v; do random_bytes(&v, sizeof v); while (!v); return v; }
+
+std::string hex(const void* data, size_t n) {
+  static const char d[] = "0123456789abcdef";
+  std::string s;
+  for (size_t i = 0; i < n; ++i) { const u8 b = static_cast<const u8*>(data)[i]; s += d[b >> 4]; s += d[b & 15]; }
+  return s;
+}
+bool unhex(const std::string& s, void* to, size_t n) {
+  if (s.size() != 2 * n) return false;
+  for (size_t i = 0; i < n; ++i) {
+    char* end;
+    const std::string two = s.substr(2 * i, 2);
+    static_cast<u8*>(to)[i] = u8(std::strtoul(two.c_str(), &end, 16));
+    if (*end) return false;
+  }
+  return true;
+}
+
+// So many a second on average, and so many at once.
+struct Bucket {
+  double have = -1;
+  u64 at = 0;
+  bool take(u64 now, double rate, double most, double cost = 1) {
+    have = have < 0 ? most : std::min(most, have + double(now - at) / 1000 * rate);
+    at = now;
+    if (have < cost) return false;
+    have -= cost;
+    return true;
+  }
+};
+
+// ---- What is kept ----------------------------------------------------------------------------------------
+
+struct Stat { u8 type; u64 value; };
+struct Account {
+  u64 xuid = 0;
+  std::string name;
+  u8 verifier[32] = {};
+  long day = 0;                            // last here (days since 1970)
+  std::set<u64> friends, asked, blocked;   // asked: requests of his that wait for an answer
+  std::map<std::pair<u32, uint16_t>, Stat> stats;
+};
+
+std::map<u64, std::unique_ptr<Account>> g_accounts;
+std::map<std::string, Account*> g_names;   // in lower case
+std::set<std::string> g_banned;
+u8 g_id[16];                               // this server's own number, for good
+u64 g_next = 1;
+bool g_dirty = false;
+u64 g_saved = 0;
+
+std::string lower(std::string s) { for (char& c : s) if (c >= 'A' && c <= 'Z') c += 32; return s; }
+long today() { return long(std::time(nullptr) / 86400); }
+Account* account(u64 xuid) { auto i = g_accounts.find(xuid); return i == g_accounts.end() ? nullptr : i->second.get(); }
+fs::path file(const char* name) { return fs::path(g_opt.data) / name; }
+
+bool save() {
+  const fs::path to = file("accounts.txt"), tmp = file("accounts.tmp");
+  {
+    std::ofstream f(tmp, std::ios::trunc | std::ios::binary);
+    f << "fourthdown-server 1\nid " << hex(g_id, 16) << "\nnext " << g_next << "\n";
+    for (const auto& [x, a] : g_accounts) {
+      f << "player " << x << " " << hex(a->verifier, 32) << " " << a->day << " " << a->name << "\n";
+      for (u64 o : a->friends) f << "friend " << x << " " << o << "\n";
+      for (u64 o : a->asked) f << "asked " << x << " " << o << "\n";
+      for (u64 o : a->blocked) f << "blocked " << x << " " << o << "\n";
+      for (const auto& [k, s] : a->stats) f << "stat " << x << " " << k.first << " " << k.second << " " << int(s.type) << " " << s.value << "\n";
+    }
+    f << "end\n";
+    f.flush();
+    if (!f) { log("cannot write %s", tmp.string().c_str()); return false; }
+  }
+  std::error_code e;
+  fs::rename(tmp, to, e);
+  if (e) { log("cannot write %s: %s", to.string().c_str(), e.message().c_str()); return false; }
+  g_dirty = false;
+  return true;
+}
+
+// false = there is a file that cannot be read: better not to start than to write over it.
+bool load() {
+  std::error_code e;
+  fs::create_directories(g_opt.data, e);
+  const fs::path from = file("accounts.txt");
+  random_bytes(g_id, 16);
+  if (!fs::exists(from)) return save();
+  std::ifstream f(from, std::ios::binary);
+  std::string line, what;
+  bool whole = false;
+  if (!std::getline(f, line) || line != "fourthdown-server 1") return false;
+  while (std::getline(f, line)) {
+    std::istringstream s(line);
+    u64 x = 0, o = 0;
+    s >> what;
+    if (what == "end") { whole = true; break; }
+    if (what == "id") { s >> what; if (!unhex(what, g_id, 16)) return false; }
+    else if (what == "next") s >> g_next;
+    else if (what == "player") {
+      auto a = std::make_unique<Account>();
+      s >> a->xuid >> what >> a->day;
+      if (!s || !unhex(what, a->verifier, 32)) return false;
+      s.get();
+      std::getline(s, a->name);
+      g_names[lower(a->name)] = a.get();
+      g_accounts[a->xuid] = std::move(a);
+    } else if (what == "friend" || what == "asked" || what == "blocked") {
+      s >> x >> o;
+      if (Account* a = account(x)) (what == "friend" ? a->friends : what == "asked" ? a->asked : a->blocked).insert(o);
+    } else if (what == "stat") {
+      u32 board; int id, type; u64 value;
+      s >> x >> board >> id >> type >> value;
+      if (Account* a = account(x); a && s) a->stats[{board, uint16_t(id)}] = {u8(type), value};
+    }
+  }
+  return whole;
+}
+
+// banned.txt in the data folder: a name a line. Read again when it changes.
+bool load_banned() {
+  static fs::file_time_type last;
+  std::error_code e;
+  const auto t = fs::last_write_time(file("banned.txt"), e);
+  if (e) { const bool had = !g_banned.empty(); g_banned.clear(); return had; }
+  if (t == last) return false;
+  last = t;
+  g_banned.clear();
+  std::ifstream f(file("banned.txt"));
+  for (std::string line; std::getline(f, line);) {
+    while (!line.empty() && (u8(line.back()) <= ' ')) line.pop_back();
+    if (!line.empty()) g_banned.insert(lower(line));
+  }
+  log("banned.txt: %zu name%s", g_banned.size(), g_banned.size() == 1 ? "" : "s");
+  return true;
+}
+
+// ---- Who is here -------------------------------------------------------------------------------------------
+
+struct Session {
+  u64 id = 0;
+  u32 host = 0;
+  u8 key[16] = {}, open[4] = {};
+  std::map<u32, Bytes> attrs;
+  u8 attr_count = 0;
+};
+struct Client {
+  LvPipe pipe;
+  Account* a = nullptr;
+  sockaddr_in at{};
+  u32 id = 0, play[3] = {};
+  u8 nonce[16] = {};
+  LvPresence presence{};
+  Session session;                         // id 0 = none
+  Bucket messages;
+  std::set<u64> news;                      // friends whose state he has not been told yet
+  bool gone = false;
+};
+struct Invite { u64 from, to, session; u32 state; };   // state: LV_INVITE_YES, LV_INVITE_NO, 0 = no answer yet
+
+std::map<u32, std::unique_ptr<Client>> g_clients;
+std::map<u64, Client*> g_online;           // by account
+std::vector<Invite> g_invites;
+
+struct Match {
+  u8 key[16];
+  u32 who[2];
+  bool asked[2] = {true, false};
+  sockaddr_in at[2]{};
+  LvPlace own[2][3]{};
+  u8 owns[2] = {}, here[2] = {};
+  Bucket packets[2], bytes[2];
+  u64 used, passed = 0;
+};
+std::vector<std::unique_ptr<Match>> g_matches;
+std::map<u64, std::pair<Match*, int>> g_places;   // match sockets by their address
+struct Caller { Bucket hello, names; u64 at = 0; };
+std::map<u32, Caller> g_callers;           // by IP address
+u8 g_cookie_secret[32];
+
+u64 place(const sockaddr_in& a) { return u64(a.sin_addr.s_addr) << 16 | a.sin_port; }
+std::string where(const sockaddr_in& a) {
+  char t[INET_ADDRSTRLEN] = "";
+  inet_ntop(AF_INET, &a.sin_addr, t, sizeof t);
+  return g_opt.verbose ? std::string(" from ") + t : "";
+}
+
+void send_to(const sockaddr_in& to, const void* data, int n) {
+  sendto(g_socket, static_cast<const char*>(data), n, 0, reinterpret_cast<const sockaddr*>(&to), sizeof to);
+}
+void out(void* to, const void* data, int n) { send_to(static_cast<Client*>(to)->at, data, n); }
+
+struct Writer {
+  Bytes b;
+  template <class T> Writer& operator<<(const T& v) { const u8* p = reinterpret_cast<const u8*>(&v); b.insert(b.end(), p, p + sizeof v); return *this; }
+  Writer& raw(const void* d, size_t n) { const u8* p = static_cast<const u8*>(d); b.insert(b.end(), p, p + n); return *this; }
+};
+struct Reader {
+  const u8* p; int n; bool ok = true;
+  template <class T> T get() { T v{}; if (n < int(sizeof v)) { ok = false; n = 0; return v; } std::memcpy(&v, p, sizeof v); p += sizeof v; n -= int(sizeof v); return v; }
+  Bytes take(int k) { if (k < 0 || n < k) { ok = false; return {}; } Bytes b(p, p + k); p += k; n -= k; return b; }
+};
+
+void say(Client& c, int kind, const void* body, size_t n) {
+  if (!c.gone && !lv_pipe_put(&c.pipe, kind, body, int(n))) c.gone = true;    // he has not confirmed 64 messages: not there any more
+}
+void say(Client& c, int kind, const Writer& w) { say(c, kind, w.b.data(), w.b.size()); }
+
+// Room in his queue for messages that others cause: nobody can fill it up for him.
+bool room(const Client& c) { return c.pipe.next - c.pipe.first < LV_WINDOW / 2; }
+
+Client* client_of(u64 xuid) { auto i = g_online.find(xuid); return i == g_online.end() ? nullptr : i->second; }
+Client* client(u32 id) { auto i = g_clients.find(id); return i == g_clients.end() || i->second->gone ? nullptr : i->second.get(); }
+bool strangers(const Account& a, const Account& b) { return a.blocked.count(b.xuid) || b.blocked.count(a.xuid); }
+bool same_game(const Client& a, const Client& b) { return !std::memcmp(a.play, b.play, sizeof a.play); }
+
+// What `to` sees of `f`: friends, those who asked and were asked. Sent from tick(), when there is room.
+void show(Client& to, const Account& f) { to.news.insert(f.xuid); }
+void show_now(Client& to, const Account& f) {
+  bool gone = false;
+  LvFriendIs m{};
+  const Account& me = *to.a;
+  m.xuid = f.xuid;
+  std::memcpy(m.name, f.name.c_str(), std::min<size_t>(15, f.name.size()));
+  if (me.friends.count(f.xuid)) {
+    if (const Client* c = client_of(f.xuid)) {
+      m.state = c->presence.state & (LV_IS_PLAYING | LV_IS_VOICE | LV_IS_JOINABLE) | LV_IS_ONLINE;
+      m.session = c->presence.session;
+      m.bytes = c->presence.bytes;
+      std::memcpy(m.data, c->presence.data, sizeof m.data);
+      if (!same_game(to, *c)) m.state &= ~u32(LV_IS_JOINABLE);
+    }
+    for (const Invite& i : g_invites) {
+      if (i.from == f.xuid && i.to == me.xuid && !i.state) { m.state |= LV_GOT_INVITE; m.session = i.session; }
+      if (i.from == me.xuid && i.to == f.xuid) m.state |= i.state ? i.state : u32(LV_SENT_INVITE);
+    }
+  } else if (me.asked.count(f.xuid)) m.state = LV_SENT_REQUEST;
+  else if (f.asked.count(me.xuid) && !me.blocked.count(f.xuid)) m.state = LV_GOT_REQUEST;
+  else gone = true;
+  m.gone = gone;
+  say(to, LV_FRIEND_IS, &m, sizeof m);
+}
+void show_both(const Account& a, const Account& b) {
+  if (Client* c = client_of(a.xuid)) show(*c, b);
+  if (Client* c = client_of(b.xuid)) show(*c, a);
+}
+void show_friends(const Account& a) {
+  for (u64 x : a.friends)
+    if (Client* c = client_of(x)) show(*c, a);
+}
+
+void drop(Client& c, const char* why) {
+  Account& a = *c.a;
+  c.gone = true;
+  if (client_of(a.xuid) == &c) g_online.erase(a.xuid);
+  g_invites.erase(std::remove_if(g_invites.begin(), g_invites.end(), [&](const Invite& i) { return i.from == a.xuid; }), g_invites.end());
+  a.day = today();
+  g_dirty = true;
+  show_friends(a);
+  log("%s %s (%zu online)", a.name.c_str(), why, g_online.size());
+}
+
+// ---- Signing in --------------------------------------------------------------------------------------------
+
+void cookie_for(const sockaddr_in& from, const u8 nonce[16], u64 slot, u8 out16[16]) {
+  Writer w;
+  u8 h[32];
+  w << from.sin_addr.s_addr << from.sin_port << slot;
+  w.raw(nonce, 16);
+  lv_hmac(g_cookie_secret, 32, w.b.data(), w.b.size(), h);
+  std::memcpy(out16, h, 16);
+}
+void answer(const sockaddr_in& to, int kind, const void* body, int n) {
+  u8 b[256];
+  LvHead h{};
+  h.magic = LV_MAGIC;
+  h.kind = u8(kind);
+  std::memcpy(b, &h, sizeof h);
+  std::memcpy(b + sizeof h, body, n);
+  send_to(to, b, int(sizeof h) + n);
+}
+void welcome(Client& c) {
+  u8 b[sizeof(LvHead) + sizeof(LvWelcome) + LV_MAC];
+  LvWelcome w{};
+  std::memcpy(w.nonce, c.nonce, 16);
+  w.id = c.id;
+  w.xuid = c.a->xuid;
+  w.players = uint16_t(g_online.size());
+  std::strncpy(w.server, g_opt.name.c_str(), sizeof w.server - 1);
+  send_to(c.at, b, lv_seal(&c.pipe, b, LV_WELCOME, 0, &w, sizeof w));
+}
+
+// 1 to 15 letters the game can show, none at the ends that cannot be seen.
+bool good_name(const std::string& n) {
+  if (n.empty() || n.size() > 15 || n.front() == ' ' || n.back() == ' ' || n.find("  ") != std::string::npos) return false;
+  return std::all_of(n.begin(), n.end(), [](char c) { return c >= 32 && c < 127; });
+}
+
+void login(const sockaddr_in& from, const LvLogin& l) {
+  const u64 now = now_ms(), slot = now / 30000;
+  Caller& caller = g_callers[from.sin_addr.s_addr];
+  LvRefused no{};
+  u8 cookie[16], older[16], proof[32], key[32];
+  std::memcpy(no.nonce, l.nonce, 16);
+  const auto refuse = [&](int why) { no.why = u8(why); answer(from, LV_REFUSED, &no, sizeof no); };
+  cookie_for(from, l.nonce, slot, cookie);
+  cookie_for(from, l.nonce, slot - 1, older);
+  if (!lv_same(cookie, l.cookie, 16) && !lv_same(older, l.cookie, 16)) return;
+  for (auto& [id, c] : g_clients)          // our answer was lost: again
+    if (!c->gone && !std::memcmp(c->nonce, l.nonce, 16) && place(c->at) == place(from)) { welcome(*c); return; }
+  if (l.version != LV_VERSION) return refuse(LV_OTHER_VERSION);
+  const std::string name(l.name, strnlen(l.name, 15));
+  if (!good_name(name)) return refuse(LV_BAD_NAME);
+  if (g_banned.count(lower(name))) return refuse(LV_BANNED);
+  auto known = g_names.find(lower(name));
+  const u8* verifier = known != g_names.end() ? known->second->verifier : l.verifier;
+  if (known == g_names.end() && !l.is_new) return refuse(g_opt.closed ? LV_CLOSED : LV_NO_ACCOUNT);
+  lv_prove(verifier, l.nonce, l.cookie, 1, proof);
+  if (!lv_same(proof, l.proof, 32)) return refuse(LV_NAME_TAKEN);
+  if (known == g_names.end()) {
+    if (g_opt.closed) return refuse(LV_CLOSED);
+    if (g_accounts.size() >= g_opt.accounts) return refuse(LV_FULL);
+    if (!caller.names.take(now, 5.0 / 3600, 5)) return refuse(LV_LATER);
+  }
+  Account* a = known != g_names.end() ? known->second : nullptr;
+  Client* old = a ? client_of(a->xuid) : nullptr;
+  if (!old && g_online.size() >= g_opt.players) return refuse(LV_FULL);
+  if (!a) {
+    auto n = std::make_unique<Account>();
+    a = n.get();
+    a->xuid = kXuidBase + g_next++;
+    a->name = name;
+    std::memcpy(a->verifier, l.verifier, 32);
+    g_names[lower(name)] = a;
+    g_accounts[a->xuid] = std::move(n);
+    log("%s is new", name.c_str());
+  }
+  if (old) {                               // the same player on another PC, or his PC has started again
+    const u8 why = LV_ELSEWHERE;
+    say(*old, LV_KICK, &why, 1);
+    lv_pipe_run(&old->pipe, now, 0, out, old);
+    drop(*old, "signed in again");
+  }
+  a->day = today();
+  g_dirty = true;
+  auto c = std::make_unique<Client>();
+  do random_bytes(&c->id, 4); while (!(c->id &= 0xFFFFFF) || g_clients.count(c->id));    // (it becomes 10.x.x.x in the game)
+  c->a = a;
+  c->at = from;
+  std::memcpy(c->nonce, l.nonce, 16);
+  std::memcpy(c->play, l.play, sizeof c->play);
+  lv_prove(verifier, l.nonce, l.cookie, 0, key);
+  lv_pipe_open(&c->pipe, c->id, key, 1, now);
+  g_online[a->xuid] = c.get();
+  Client& me = *(g_clients[c->id] = std::move(c));
+  log("%s signed in%s (%zu online)", a->name.c_str(), where(from).c_str(), g_online.size());
+  welcome(me);
+  for (u64 x : a->friends) if (Account* f = account(x)) show(me, *f);
+  for (u64 x : a->asked) if (Account* f = account(x)) show(me, *f);
+  int asks = 0;
+  for (auto& [x, f] : g_accounts) if (f->asked.count(a->xuid) && !a->blocked.count(x) && ++asks < 20) show(me, *f);
+  show_friends(*a);
+}
+
+// ---- What the players ask for --------------------------------------------------------------------------------
+
+void session_put(Client& c, Reader& r) {
+  const LvSessionPut p = r.get<LvSessionPut>();
+  Session s;
+  if (p.id && p.id != c.session.id) return;
+  size_t all = 0;
+  for (int i = 0; i < p.attrs && r.ok; ++i) {
+    const LvAttr a = r.get<LvAttr>();
+    s.attrs[a.id] = r.take(a.bytes);
+  }
+  if (p.id)
+    for (const auto& [k, v] : c.session.attrs) s.attrs.emplace(k, v);      // a change names only what is new
+  for (const auto& [k, v] : s.attrs) all += sizeof(LvAttr) + v.size();
+  if (!r.ok || all > kSessionAttrs) return;
+  s.attr_count = u8(s.attrs.size());
+  std::memcpy(s.open, p.open, 4);
+  s.host = c.id;
+  s.id = p.id ? p.id : random64();
+  if (p.id) {
+    std::memcpy(s.key, c.session.key, 16);
+  } else {
+    random_bytes(s.key, 16);
+    log("%s opens a match", c.a->name.c_str());
+  }
+  c.session = std::move(s);
+  LvSessionIs is;
+  is.id = c.session.id;
+  std::memcpy(is.key, c.session.key, 16);
+  say(c, LV_SESSION_IS, &is, sizeof is);
+}
+
+void search(Client& c, Reader& r) {
+  const LvSearch q = r.get<LvSearch>();
+  std::vector<LvFilter> filters;
+  for (int i = 0; i < q.filters; ++i) filters.push_back(r.get<LvFilter>());
+  if (!r.ok) return;
+  std::vector<Client*> found;
+  for (auto& [id, h] : g_clients) {
+    const Session& s = h->session;
+    if (h->gone || !s.id || h.get() == &c || !same_game(*h, c) || strangers(*h->a, *c.a)) continue;
+    if (q.session ? s.id != q.session : !s.open[1]) continue;
+    bool fits = true;
+    for (const LvFilter& f : filters) {
+      const auto a = s.attrs.find(f.id);
+      int64_t v = 0;
+      if (a == s.attrs.end() || a->second.size() != 8) { fits = false; break; }
+      std::memcpy(&v, a->second.data(), 8);
+      if (v != f.value) { fits = false; break; }
+    }
+    if (fits) found.push_back(h.get());
+  }
+  std::shuffle(found.begin(), found.end(), std::minstd_rand(u32(random64())));      // (no more than `most`: others next time)
+  found.resize(std::min<size_t>({found.size(), q.most, 25}));
+  for (Client* h : found) {
+    if (!room(c)) break;
+    const Session& s = h->session;
+    LvFound f{};
+    f.req = q.req;
+    f.id = s.id;
+    f.host = s.host;
+    std::memcpy(f.key, s.key, 16);
+    std::memcpy(f.open, s.open, 4);
+    f.ping = uint16_t(std::min(60000, std::max(0, h->pipe.ping) + std::max(0, c.pipe.ping)));
+    f.attrs = s.attr_count;
+    Writer w;
+    w << f;
+    for (const auto& [id, v] : s.attrs) { w << LvAttr{id, uint16_t(v.size())}; w.raw(v.data(), v.size()); }
+    say(c, LV_FOUND, w);
+  }
+  say(c, LV_FOUND_END, &q.req, 4);
+}
+
+void friend_do(Client& c, const LvFriendDo& d) {
+  Account& me = *c.a;
+  Account* o = account(d.xuid);
+  if (!o || o == &me) return;
+  switch (d.what) {
+    case LV_F_ASK:
+      if (me.friends.count(o->xuid)) break;
+      me.blocked.erase(o->xuid);
+      if (o->asked.count(me.xuid)) {       // he asked first: that is a yes
+        o->asked.erase(me.xuid);
+        me.friends.insert(o->xuid);
+        o->friends.insert(me.xuid);
+      } else if (!o->blocked.count(me.xuid) && me.friends.size() + me.asked.size() < kFriends && o->friends.size() < kFriends) me.asked.insert(o->xuid);
+      break;
+    case LV_F_YES:
+      if (o->asked.erase(me.xuid)) { me.friends.insert(o->xuid); o->friends.insert(me.xuid); }
+      break;
+    case LV_F_BLOCK:
+      if (me.blocked.size() < 500) me.blocked.insert(o->xuid);
+      [[fallthrough]];
+    case LV_F_NO:
+      o->asked.erase(me.xuid);
+      break;
+    case LV_F_DROP:
+      me.friends.erase(o->xuid);
+      o->friends.erase(me.xuid);
+      me.asked.erase(o->xuid);
+      break;
+    default: return;
+  }
+  g_dirty = true;
+  show_both(me, *o);
+}
+
+void invite_do(Client& c, const LvInviteDo& d) {
+  Account& me = *c.a;
+  std::vector<u64> changed;
+  if (d.what == LV_I_SEND) {
+    Account* o = account(d.xuid);
+    if (!o || !me.friends.count(d.xuid) || strangers(me, *o)) return;
+    g_invites.erase(std::remove_if(g_invites.begin(), g_invites.end(), [&](const Invite& i) { return i.from == me.xuid && i.to == d.xuid; }), g_invites.end());
+    if (client_of(d.xuid)) g_invites.push_back({me.xuid, d.xuid, d.session, 0});
+    changed.push_back(d.xuid);
+    log("%s invites %s", me.name.c_str(), o->name.c_str());
+  } else if (d.what == LV_I_REVOKE) {
+    for (size_t i = 0; i < g_invites.size();)
+      if (g_invites[i].from == me.xuid && (!d.xuid || g_invites[i].to == d.xuid) && (!d.session || g_invites[i].session == d.session)) {
+        changed.push_back(g_invites[i].to);
+        g_invites.erase(g_invites.begin() + i);
+      } else ++i;
+  } else {
+    for (Invite& i : g_invites)
+      if (i.from == d.xuid && i.to == me.xuid && !i.state) { i.state = d.what == LV_I_YES ? LV_INVITE_YES : LV_INVITE_NO; changed.push_back(d.xuid); }
+  }
+  for (u64 x : changed) if (Account* o = account(x)) show_both(me, *o);
+}
+
+void match_with(Client& c, u32 id) {
+  Client* o = client(id);
+  if (!o || o == &c || !same_game(c, *o) || strangers(*c.a, *o->a)) return;
+  Match* m = nullptr;
+  for (auto& x : g_matches)
+    for (int side = 0; side < 2; ++side)
+      if (x->who[side] == c.id && x->who[!side] == o->id && !(x->asked[0] && x->asked[1])) m = x.get();      // (his own first question again?)
+  if (m) {
+    const int side = m->who[0] == c.id ? 0 : 1;
+    if (!m->asked[side]) { m->asked[side] = true; log("%s plays %s", c.a->name.c_str(), o->a->name.c_str()); }
+  } else {
+    auto n = std::make_unique<Match>();
+    m = n.get();
+    random_bytes(m->key, 16);
+    m->who[0] = c.id;
+    m->who[1] = o->id;
+    g_matches.push_back(std::move(n));
+  }
+  m->used = now_ms();
+  LvMatchKey k;
+  k.with = o->id;
+  std::memcpy(k.key, m->key, 16);
+  say(c, LV_MATCH_KEY, &k, sizeof k);
+}
+
+void handle(Client& c, int kind, const u8* body, int n) {
+  Reader r{body, n};
+  switch (kind) {
+    case LV_SESSION: return session_put(c, r);
+    case LV_SESSION_END: if (r.get<u64>() == c.session.id) c.session = {}; return;
+    case LV_SEARCH: return search(c, r);
+    case LV_PRESENCE: {
+      LvPresence p = r.get<LvPresence>();
+      if (!r.ok) return;
+      p.bytes = std::min<u8>(p.bytes, sizeof p.data);
+      if (!std::memcmp(&p, &c.presence, sizeof p)) return;
+      c.presence = p;
+      return show_friends(*c.a);
+    }
+    case LV_FRIEND: { const LvFriendDo d = r.get<LvFriendDo>(); if (r.ok) friend_do(c, d); return; }
+    case LV_INVITE: { const LvInviteDo d = r.get<LvInviteDo>(); if (r.ok) invite_do(c, d); return; }
+    case LV_TELL: {
+      Client* to = client(r.get<u32>());
+      if (!r.ok || !to || r.n > 1024 || !room(*to) || strangers(*c.a, *to->a) || !same_game(c, *to)) return;
+      Writer w;
+      w << c.id;
+      w.raw(r.p, r.n);
+      return say(*to, LV_TOLD, w);
+    }
+    case LV_MATCH: { const u32 id = r.get<u32>(); if (r.ok) match_with(c, id); return; }
+    case LV_STATS_PUT:
+      while (r.n >= int(sizeof(LvStat))) {
+        const LvStat s = r.get<LvStat>();
+        if (c.a->stats.size() < kStats || c.a->stats.count({s.board, s.id})) c.a->stats[{s.board, s.id}] = {s.type, s.value};
+      }
+      g_dirty = true;
+      return;
+    case LV_STATS_GET: {
+      const u32 req = r.get<u32>();
+      const Account* a = account(r.get<u64>());
+      if (!r.ok) return;
+      Writer w;
+      w << req;
+      while (r.n >= int(sizeof(LvStat))) {
+        LvStat s = r.get<LvStat>();
+        s.type = 0;
+        s.value = 0;
+        if (a) if (auto i = a->stats.find({s.board, s.id}); i != a->stats.end()) { s.type = i->second.type; s.value = i->second.value; }
+        w << s;
+      }
+      return say(c, LV_STATS_ARE, w);
+    }
+  }
+}
+
+// ---- Two match sockets that look for each other ------------------------------------------------------------
+
+void meet(const sockaddr_in& from, const LvMeet& q) {
+  if (q.side > 1) return;
+  for (auto& x : g_matches) {
+    Match& m = *x;
+    if (!lv_same(m.key, q.key, 16)) continue;
+    const int me = q.side, he = !me;
+    if (m.here[me] && place(m.at[me]) != place(from)) g_places.erase(place(m.at[me]));
+    m.at[me] = from;
+    m.here[me] = 1;
+    m.owns[me] = std::min<u8>(q.places, 3);
+    std::memcpy(m.own[me], q.own, sizeof q.own);
+    m.used = now_ms();
+    g_places[place(from)] = {&m, me};
+    LvMet a{};
+    a.magic = LV_MEET_MAGIC;
+    std::memcpy(a.key, m.key, 16);
+    a.side = u8(he);
+    if (m.here[he]) {
+      a.at[a.places++] = {m.at[he].sin_addr.s_addr, m.at[he].sin_port};
+      if (m.at[he].sin_addr.s_addr == from.sin_addr.s_addr)      // behind the same router: its addresses in there too
+        for (int i = 0; i < m.owns[he]; ++i) a.at[a.places++] = m.own[he][i];
+    }
+    return send_to(from, &a, sizeof a);
+  }
+}
+
+void pass_on(const sockaddr_in& from, const u8* data, int n) {
+  const auto i = g_places.find(place(from));
+  if (i == g_places.end()) return;
+  Match& m = *i->second.first;
+  const int me = i->second.second;
+  const u64 now = now_ms();
+  if (!m.here[!me] || !m.packets[me].take(now, 400, 800) || !m.bytes[me].take(now, 150000, 300000, n)) return;
+  if (!m.passed) log("a match goes through this server");
+  m.passed += n;
+  m.used = now;
+  send_to(m.at[!me], data, n);
+}
+
+void packet(const sockaddr_in& from, const u8* data, int n) {
+  const u64 now = now_ms();
+  u32 magic;
+  if (n < 4) return;
+  std::memcpy(&magic, data, 4);
+  if (magic == kMatchMagic) return pass_on(from, data, n);
+  if (magic == LV_MEET_MAGIC && n == sizeof(LvMeet)) { LvMeet q; std::memcpy(&q, data, sizeof q); return meet(from, q); }
+  LvHead h;
+  if (magic != LV_MAGIC || n < int(sizeof h)) return;
+  std::memcpy(&h, data, sizeof h);
+  if (h.kind == LV_HELLO || h.kind == LV_LOGIN) {
+    if (g_callers.size() >= kCallers && !g_callers.count(from.sin_addr.s_addr)) return;     // (made-up addresses: they are forgotten after a minute)
+    Caller& c = g_callers[from.sin_addr.s_addr];
+    c.at = now;
+    if (!c.hello.take(now, 4, 40)) return;
+    if (h.kind == LV_HELLO && n == int(sizeof h + sizeof(LvHello))) {
+      LvHello q;
+      LvCookie a;
+      std::memcpy(&q, data + sizeof h, sizeof q);
+      if (q.version != LV_VERSION) {
+        LvRefused no{};
+        std::memcpy(no.nonce, q.nonce, 16);
+        no.why = LV_OTHER_VERSION;
+        return answer(from, LV_REFUSED, &no, sizeof no);
+      }
+      cookie_for(from, q.nonce, now / 30000, a.cookie);
+      std::memcpy(a.server, g_id, 16);
+      answer(from, LV_COOKIE, &a, sizeof a);
+    } else if (h.kind == LV_LOGIN && n == int(sizeof h + sizeof(LvLogin))) {
+      LvLogin l;
+      std::memcpy(&l, data + sizeof h, sizeof l);
+      login(from, l);
+    }
+    return;
+  }
+  Client* c = client(h.id);
+  if (!c) return;
+  int kind, bytes, fresh;
+  const u8* body;
+  const int what = lv_pipe_take(&c->pipe, data, n, now, &kind, &body, &bytes, &fresh);
+  if (!what) return;
+  if (fresh) c->at = from;                 // (his router may have given him another port)
+  if (what == 3) return drop(*c, "signed out");
+  if (what == 2) {
+    if (!c->messages.take(now, 30, 200)) { log("%s: too many messages", c->a->name.c_str()); return drop(*c, "was signed out"); }
+    handle(*c, kind, body, bytes);
+  }
+}
+
+// ---- Every 10 ms -------------------------------------------------------------------------------------------
+
+void tick() {
+  const u64 now = now_ms();
+  static u64 second = 0;
+  for (auto& [id, c] : g_clients) {
+    if (c->gone) continue;
+    while (!c->news.empty() && room(*c)) {
+      if (const Account* f = account(*c->news.begin())) show_now(*c, *f);
+      c->news.erase(c->news.begin());
+    }
+    lv_pipe_run(&c->pipe, now, 10000, out, c.get());
+    if (now - c->pipe.heard > kSilence) drop(*c, "is gone");
+  }
+  for (auto i = g_clients.begin(); i != g_clients.end();)
+    if (i->second->gone) {
+      if (client_of(i->second->a->xuid) == i->second.get()) drop(*i->second, "is gone");
+      i = g_clients.erase(i);
+    } else ++i;
+  if (now - second < 1000) return;
+  second = now;
+  for (size_t i = 0; i < g_matches.size();) {
+    Match& m = *g_matches[i];
+    if (now - m.used < kMatchIdle) { ++i; continue; }
+    if (m.passed) log("a match is over: %llu KB went through here", (unsigned long long)(m.passed / 1024));
+    for (auto p = g_places.begin(); p != g_places.end();) p = p->second.first == &m ? g_places.erase(p) : std::next(p);
+    g_matches.erase(g_matches.begin() + i);
+  }
+  for (auto i = g_callers.begin(); i != g_callers.end();) i = now - i->second.at > (i->second.names.have < 0 ? 60000u : 3600000u) ? g_callers.erase(i) : std::next(i);
+  if (load_banned())
+    for (auto& [id, c] : g_clients)
+      if (!c->gone && g_banned.count(lower(c->a->name))) {
+        const u8 why = LV_BANNED;
+        say(*c, LV_KICK, &why, 1);
+        lv_pipe_run(&c->pipe, now, 0, out, c.get());
+        drop(*c, "is banned");
+      }
+  if (g_dirty && now - g_saved > 5000) { g_saved = now; save(); }
+}
+
+// ---- Start ---------------------------------------------------------------------------------------------------
+
+void usage() {
+  std::printf(
+      "fourthdown-server: the meeting point for online matches of the PC port of ESPN NFL 2K5\n\n"
+      "  --port <n>         UDP port (%d)\n"
+      "  --bind <address>   only this address of the PC (all)\n"
+      "  --data <folder>    where the players' names, friends and records are kept (server_data)\n"
+      "  --name <text>      what the server calls itself\n"
+      "  --players <n>      at most so many at once (200)\n"
+      "  --closed           no new names: only players who were here before\n"
+      "  --verbose          players' addresses in the log\n",
+      LV_PORT);
+}
+
+bool options(int argc, char** argv) {
+  for (int i = 1; i < argc; ++i) {
+    const std::string a = argv[i];
+    const char* v = i + 1 < argc ? argv[i + 1] : nullptr;
+    if (a == "--closed") { g_opt.closed = true; continue; }
+    if (a == "--verbose") { g_opt.verbose = true; continue; }
+    if (!v || (a != "--port" && a != "--bind" && a != "--data" && a != "--name" && a != "--players")) return false;
+    ++i;
+    if (a == "--port") g_opt.port = std::atoi(v);
+    else if (a == "--bind") g_opt.bind = v;
+    else if (a == "--data") g_opt.data = v;
+    else if (a == "--name") g_opt.name = std::string(v).substr(0, 23);
+    else g_opt.players = size_t(std::max(2, std::atoi(v)));
+  }
+  return g_opt.port > 0 && g_opt.port < 65536;
+}
+
+void own_addresses() {
+#ifdef _WIN32
+  ULONG bytes = 32768;
+  std::vector<u8> room(bytes);
+  auto* all = reinterpret_cast<IP_ADAPTER_ADDRESSES*>(room.data());
+  if (GetAdaptersAddresses(AF_INET, GAA_FLAG_INCLUDE_GATEWAYS | GAA_FLAG_SKIP_ANYCAST | GAA_FLAG_SKIP_MULTICAST | GAA_FLAG_SKIP_DNS_SERVER, nullptr, all, &bytes)) return;
+  for (auto* a = all; a; a = a->Next)
+    if (a->OperStatus == IfOperStatusUp && a->FirstGatewayAddress)
+      for (auto* u = a->FirstUnicastAddress; u; u = u->Next) {
+        char t[INET_ADDRSTRLEN];
+        inet_ntop(AF_INET, &reinterpret_cast<sockaddr_in*>(u->Address.lpSockaddr)->sin_addr, t, sizeof t);
+        std::printf("  in this network players enter  %s%s\n", t, g_opt.port == LV_PORT ? "" : (":" + std::to_string(g_opt.port)).c_str());
+      }
+#else
+  ifaddrs* all;
+  if (getifaddrs(&all)) return;
+  for (ifaddrs* a = all; a; a = a->ifa_next)
+    if (a->ifa_addr && a->ifa_addr->sa_family == AF_INET) {
+      char t[INET_ADDRSTRLEN];
+      inet_ntop(AF_INET, &reinterpret_cast<sockaddr_in*>(a->ifa_addr)->sin_addr, t, sizeof t);
+      if (std::strncmp(t, "127.", 4)) std::printf("  this PC's address: %s%s\n", t, g_opt.port == LV_PORT ? "" : (":" + std::to_string(g_opt.port)).c_str());
+    }
+  freeifaddrs(all);
+#endif
+}
+
+#ifdef _WIN32
+volatile LONG g_done = 0;
+BOOL WINAPI on_console(DWORD) {            // Ctrl+C, or the window is closed: a moment to save
+  g_stop = 1;
+  for (int i = 0; i < 40 && !g_done; ++i) Sleep(100);
+  return TRUE;
+}
+#endif
+
+}  // namespace
+
+int main(int argc, char** argv) {
+  if (!options(argc, argv)) { usage(); return 2; }
+#ifdef _WIN32
+  WSADATA w;
+  if (WSAStartup(MAKEWORD(2, 2), &w)) return 1;
+  SetConsoleTitleA("FOURTHDOWN server");
+#endif
+  random_bytes(g_cookie_secret, sizeof g_cookie_secret);
+  if (!load()) {
+    std::printf("%s cannot be read or written. It is left as it is; move it away to start with an empty one.\n", file("accounts.txt").string().c_str());
+    return 1;
+  }
+  load_banned();
+  g_socket = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+  sockaddr_in at{};
+  at.sin_family = AF_INET;
+  at.sin_port = htons(uint16_t(g_opt.port));
+  if (!g_opt.bind.empty() && inet_pton(AF_INET, g_opt.bind.c_str(), &at.sin_addr) != 1) { std::printf("--bind: %s is no address\n", g_opt.bind.c_str()); return 2; }
+  if (bind(g_socket, reinterpret_cast<sockaddr*>(&at), sizeof at)) {
+    std::printf("UDP port %d cannot be used: another program, or another copy of this one, has it.\n", g_opt.port);
+    return 1;
+  }
+  int room = 1 << 20;
+  setsockopt(g_socket, SOL_SOCKET, SO_RCVBUF, reinterpret_cast<const char*>(&room), sizeof room);
+#ifdef _WIN32
+  u_long on = 1;
+  DWORD off = 0, ret;
+  ioctlsocket(g_socket, FIONBIO, &on);
+  WSAIoctl(g_socket, _WSAIOW(IOC_VENDOR, 12), &off, sizeof off, nullptr, 0, &ret, nullptr, nullptr);   // SIO_UDP_CONNRESET
+  SetConsoleCtrlHandler(on_console, TRUE);
+#else
+  fcntl(g_socket, F_SETFL, fcntl(g_socket, F_GETFL) | O_NONBLOCK);
+  std::signal(SIGINT, [](int) { g_stop = 1; });
+  std::signal(SIGTERM, [](int) { g_stop = 1; });
+#endif
+  log("%s: UDP port %d, %zu known player%s%s", g_opt.name.c_str(), g_opt.port, g_accounts.size(), g_accounts.size() == 1 ? "" : "s", g_opt.closed ? ", no new ones" : "");
+  if (g_opt.bind.empty()) own_addresses();
+  std::fflush(stdout);
+
+  u64 last = 0;
+  while (!g_stop) {
+#ifdef _WIN32
+    WSAPOLLFD p{g_socket, POLLRDNORM, 0};
+    WSAPoll(&p, 1, 10);
+#else
+    pollfd p{g_socket, POLLIN, 0};
+    poll(&p, 1, 10);
+#endif
+    for (int k = 0; k < 2000; ++k) {
+      u8 b[2048];
+      sockaddr_in from{};
+      socklen_t size = sizeof from;
+      const int n = int(recvfrom(g_socket, reinterpret_cast<char*>(b), sizeof b, 0, reinterpret_cast<sockaddr*>(&from), &size));
+      if (n < 0) {
+#ifdef _WIN32
+        if (WSAGetLastError() == WSAEMSGSIZE) continue;
+#endif
+        break;
+      }
+      packet(from, b, n);
+    }
+    if (const u64 t = now_ms(); t - last >= 10) { last = t; tick(); }
+  }
+  for (auto& [id, c] : g_clients) if (!c->gone) lv_pipe_bye(&c->pipe, out, c.get());
+  const bool saved = !g_dirty || save();
+  log("stopped%s", saved ? "" : "; the last changes are lost");
+#ifdef _WIN32
+  g_done = 1;
+#endif
+  return saved ? 0 : 1;
+}

@@ -58,6 +58,8 @@ set(GAME_SOURCES
     src/gfx_d3d11.c      # Direct3D 11 back end for the NV2A executor
     src/input_sdl.c      # SDL3 gamepads (replaces the toolkit's XInput backend)
     src/net_link.c       # the connection between two copies of the game
+    src/live_link.c      # the connection to the server that takes Xbox Live's place
+    src/live_proto.c     # what the two say to each other
     src/net_overlay.cpp  # its messages over the picture
     src/prof.c           # NFL_PROF sampling profiler (debug aid)
     src/launcher.cpp     # the start-up launcher (Dear ImGui), nfl2k5.ini
@@ -143,3 +145,6 @@ endif()
 #     ENABLE_ICALL_TRACE=1
 #     VERBOSE_KERNEL_LOG=1
 # )
+
+# The server that takes Xbox Live's place (server/README.md): a program of its own, next to the game.
+include(server/server.cmake)

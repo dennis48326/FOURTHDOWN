@@ -58,3 +58,5 @@ Thumbs.db
 *.iff
 *.nflplays
 nfl2k5.ini
+*.key
+server_data/

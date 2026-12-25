@@ -9,17 +9,19 @@
 #include <stdlib.h>
 #include <string.h>
 #include "net_link.h"
+#include "live_proto.h"
 
 #define NL_MAGIC 0x4B354E46u            /* "FN5K" */
 #define NL_BODY 1100
 #define NL_QUEUE 256
 #define NL_HELD 512
 
+#define NL_DIRECT 2500                  /* ms to find a direct way before the server has to pass the packets on */
 #define NL_AGAIN 200                    /* ms between two hellos, signs of life, offers */
 #define NL_ANSWER 12000                 /* ms a guest calls before giving up */
 #define NL_ALIVE 15000                  /* ms without a word before the match: gone. In the match the game decides that. */
 
-enum { K_HELLO = 1, K_REFUSE, K_OFFER, K_GOT, K_GAME, K_CHECKS, K_BYE, K_WELCOME, K_ALIVE };
+enum { K_HELLO = 1, K_REFUSE, K_OFFER, K_GOT, K_GAME, K_CHECKS, K_BYE, K_WELCOME, K_ALIVE, K_PUNCH };
 
 #pragma pack(push, 1)
 typedef struct { uint32_t magic, token; uint8_t kind; uint32_t sent, echo; uint16_t held; } Head;   /* the last three: for the ping */
@@ -49,6 +51,13 @@ static struct {
     struct { ULONGLONG at; int bytes; Packet p; } held[NL_HELD];
     uint32_t sent, sent_bytes, lost, got, refused, ping, ping_max;
     int pinged;
+    /* a match the server brought about */
+    int met, side, relayed, places;
+    uint8_t key[16];
+    struct sockaddr_in server, direct;  /* direct: where the other side's own packets come from */
+    LvPlace at[4];
+    LvMeet meet;
+    ULONGLONG both, asked, alive;              /* since when both are there, when we last asked and knocked */
 } L;
 static SRWLOCK s_lock = SRWLOCK_INIT;   /* everything above */
 static HANDLE s_thread;
@@ -141,7 +150,23 @@ static void clean(uint16_t *name)
 
 static int fail(NlReason why) { L.why = why; closesocket(L.s); WSACleanup(); return 0; }
 
-int nl_open(int port, const char *peer, const NlPlayer *me)
+static int start(const NlPlayer *me, NlState state)
+{
+    const char *e = getenv("NFL_NET_DELAY");
+    L.me = *me;
+    clean(L.me.name);
+    if (e) sscanf(e, "%d:%d", &L.delay, &L.jitter);
+    e = getenv("NFL_NET_LOSS");
+    if (e) L.loss = (int)(atof(e) * 10);
+    L.why = NL_NONE;
+    L.since = L.heard = now_ms();
+    s_stop = 0;
+    LOCKED(L.state = state);
+    s_thread = CreateThread(NULL, 0, net_thread, NULL, 0, NULL);
+    return 1;
+}
+
+static int open_socket(int port)
 {
     WSADATA w;
     struct sockaddr_in at;
@@ -150,7 +175,6 @@ int nl_open(int port, const char *peer, const NlPlayer *me)
     int room = 1 << 18;
     const char *e;
 
-    nl_close();
     memset(&L, 0, sizeof L);
     L.why = NL_NO_PORT;
     if (WSAStartup(MAKEWORD(2, 2), &w)) return 0;
@@ -169,10 +193,15 @@ int nl_open(int port, const char *peer, const NlPlayer *me)
     setsockopt(L.s, SOL_SOCKET, SO_RCVBUF, (const char *)&room, sizeof room);
     WSAIoctl(L.s, _WSAIOW(IOC_VENDOR, 12), &off, sizeof off, NULL, 0, &ret, NULL, NULL);    /* SIO_UDP_CONNRESET: a peer that is
                                                                                              * not there yet is no error */
+    return 1;
+}
+
+int nl_open(int port, const char *peer, const NlPlayer *me)
+{
+    nl_close();
+    if (!open_socket(port)) return 0;
     L.host = !peer;
     L.port = port;
-    L.me = *me;
-    clean(L.me.name);
     if (peer) {
         char name[256], number[16];
         struct addrinfo hint, *r = NULL;
@@ -193,17 +222,38 @@ int nl_open(int port, const char *peer, const NlPlayer *me)
     } else {
         do L.token = random32(); while (!L.token);
     }
-    e = getenv("NFL_NET_DELAY");
-    if (e) sscanf(e, "%d:%d", &L.delay, &L.jitter);
-    e = getenv("NFL_NET_LOSS");
-    if (e) L.loss = (int)(atof(e) * 10);
-    L.why = NL_NONE;
-    L.since = L.heard = now_ms();
-    s_stop = 0;
-    LOCKED(L.state = peer ? NL_CALLING : NL_WAITING);
-    s_thread = CreateThread(NULL, 0, net_thread, NULL, 0, NULL);
-    return 1;
+    return start(me, peer ? NL_CALLING : NL_WAITING);
 }
+
+int nl_open_met(uint32_t server_ip, uint16_t server_port, const uint8_t key[16], int host, const NlPlayer *me)
+{
+    char own[512], *one, *next;
+    struct sockaddr_in at;
+    int size = sizeof at;
+    nl_close();
+    if (!open_socket(0)) return 0;
+    getsockname(L.s, (struct sockaddr *)&at, &size);
+    L.met = 1;
+    L.host = host;
+    L.port = ntohs(at.sin_port);
+    memcpy(L.key, key, 16);
+    L.server.sin_family = AF_INET;
+    L.server.sin_addr.s_addr = server_ip;
+    L.server.sin_port = server_port;
+    L.meet.magic = LV_MEET_MAGIC;
+    memcpy(L.meet.key, key, 16);
+    L.meet.side = (uint8_t)!host;
+    nl_own_addresses(own, sizeof own);
+    if (at.sin_addr.s_addr) own[0] = 0;                 /* (NFL_NET_BIND) */
+    for (one = own; *one && L.meet.places < 3; one = next) {
+        next = one + strcspn(one, "\n");
+        if (*next) *next++ = 0;
+        if (inet_pton(AF_INET, one, &L.meet.own[L.meet.places].ip) == 1) L.meet.own[L.meet.places++].port = at.sin_port;
+    }
+    do L.token = random32(); while (!L.token);
+    return start(me, host ? NL_WAITING : NL_CALLING);
+}
+int nl_relayed(void) { return L.relayed; }
 
 void nl_close(void)
 {
@@ -253,7 +303,7 @@ static void gone(NlReason why)
     L.why = why;
     ascii(L.about, L.other.name);
     fprintf(stderr, "[NET] %s: reason %d\n", L.about[0] ? L.about : "the other side", why);
-    if (!L.host || L.state == NL_AGREED) { L.state = NL_GONE; return; }
+    if (!L.host || L.met || L.state == NL_AGREED) { L.state = NL_GONE; return; }
     L.state = NL_WAITING;
     L.offered = L.peer_ready = 0;
     L.ping = L.peer_clock = L.pinged = 0;
@@ -275,7 +325,7 @@ static void hello(const Packet *p, int bytes, const struct sockaddr_in *from, in
     if (bytes < 4) return;
     memcpy(&other, p->body, min(bytes, (int)sizeof other));
     if (L.state != NL_WAITING) {
-        if (same) { if (L.state == NL_CONNECTED) send_packet(K_WELCOME, &L.me, sizeof L.me); return; }  /* it was lost: again */
+        if (same) { if (L.state == NL_CONNECTED || L.met) send_packet(K_WELCOME, &L.me, sizeof L.me); return; }  /* it was lost: again */
         no = NL_BUSY;
     } else if (other.protocol != L.me.protocol || bytes != sizeof other) no = NL_VERSION;
     else if (other.game != L.me.game) no = NL_GAME;
@@ -297,7 +347,7 @@ static void hello(const Packet *p, int bytes, const struct sockaddr_in *from, in
     }
     clean(other.name);
     L.other = other;
-    L.state = NL_CONNECTED;
+    L.state = L.met ? NL_AGREED : NL_CONNECTED;
     L.why = NL_NONE;
     L.about[0] = 0;
     L.peer_ready = 0;
@@ -305,12 +355,81 @@ static void hello(const Packet *p, int bytes, const struct sockaddr_in *from, in
     send_packet(K_WELCOME, &L.me, sizeof L.me);
 }
 
+static int is(const struct sockaddr_in *a, const struct sockaddr_in *b) { return a->sin_addr.s_addr == b->sin_addr.s_addr && a->sin_port == b->sin_port; }
+
+/* From here on this is the way to the other side. */
+static void way(const struct sockaddr_in *to, int relayed)
+{
+    char a[32] = "";
+    if (is(to, &L.to)) return;
+    L.to = *to;
+    L.relayed = relayed;
+    inet_ntop(AF_INET, &to->sin_addr, a, sizeof a);
+    fprintf(stderr, "[NET] the match goes %s\n", relayed ? "through the server" : "directly to the other side");
+}
+
+/* Knocks at an address: it opens our own router for what comes from there, and shows the other side where we are.
+ * heard = his have reached us. Not lost on purpose, not delayed. */
+static void knock(const struct sockaddr_in *to, int heard)
+{
+    struct { Head h; uint8_t key[16], side, heard; } p;
+    memset(&p, 0, sizeof p);
+    p.h.magic = NL_MAGIC;
+    p.h.kind = K_PUNCH;
+    memcpy(p.key, L.key, 16);
+    p.side = L.meet.side;
+    p.heard = (uint8_t)heard;
+    sendto(L.s, (const char *)&p, sizeof p.h + 18, 0, (const struct sockaddr *)to, sizeof *to);
+}
+static void knocked(const Packet *p, int bytes, const struct sockaddr_in *from)
+{
+    if (!L.met || bytes != 18 || !lv_same(p->body, L.key, 16) || p->body[16] == L.meet.side) return;
+    if (is(from, &L.server)) return;
+    if (!L.direct.sin_port) L.direct = *from;
+    if (!is(from, &L.direct)) return;
+    if (!p->body[17]) knock(from, 1);
+    else if (!getenv("NFL_NET_RELAY")) way(from, 0);    /* he hears us, we hear him (tests: NFL_NET_RELAY=1 only through the server) */
+}
+
+/* The server's answer: where the other side is. */
+static void met(const LvMet *m)
+{
+    if (!L.met || !lv_same(m->key, L.key, 16) || !m->places) return;
+    if (!L.both) L.both = now_ms();
+    L.places = min(m->places, 4);
+    memcpy(L.at, m->at, sizeof L.at);
+}
+
+/* Until there is a direct way, and a while longer when there is none. */
+static void look_for_him(ULONGLONG t)
+{
+    int i;
+    if (t - L.asked < 100 || (L.to.sin_port && (!L.relayed || t - L.both > 20000))) return;
+    L.asked = t;
+    sendto(L.s, (const char *)&L.meet, sizeof L.meet, 0, (const struct sockaddr *)&L.server, sizeof L.server);
+    if (!L.both) return;
+    for (i = 0; i < L.places; ++i) {
+        struct sockaddr_in to = L.server;
+        to.sin_addr.s_addr = L.at[i].ip;
+        to.sin_port = L.at[i].port;
+        knock(&to, 0);
+    }
+    if (L.direct.sin_port) knock(&L.direct, 1);
+    if (!L.to.sin_port && t - L.both > NL_DIRECT) way(&L.server, 1);
+}
+
 static void take(const Packet *p, int bytes, const struct sockaddr_in *from)
 {
     const ULONGLONG t = now_ms();
-    const int same = from->sin_addr.s_addr == L.to.sin_addr.s_addr && from->sin_port == L.to.sin_port;
+    int same = is(from, &L.to);
 
     if (L.state == NL_GONE) return;
+    if (p->h.kind == K_PUNCH) { knocked(p, bytes, from); return; }
+    if (L.met) {                        /* he may have found the direct way before us, or the other way round */
+        same = is(from, &L.server) || is(from, &L.direct);
+        if (!same) { ++L.refused; return; }
+        if (!L.to.sin_port) way(from, is(from, &L.server));
+    }
     if (p->h.kind == K_HELLO) { if (L.host) hello(p, bytes, from, same); return; }
     if (!same) { ++L.refused; return; }
     if (L.state == NL_CALLING) {
@@ -324,7 +443,7 @@ static void take(const Packet *p, int bytes, const struct sockaddr_in *from)
         L.token = p->h.token;
         memcpy(&L.other, p->body, sizeof L.other);
         clean(L.other.name);
-        L.state = NL_CONNECTED;
+        L.state = L.met ? NL_AGREED : NL_CONNECTED;
     }
     if (p->h.token != L.token) { ++L.refused; return; }
     ++L.got;
@@ -380,9 +499,11 @@ static void pump(void)
             if (WSAGetLastError() == WSAEMSGSIZE) continue;
             break;
         }
-        if (bytes >= (int)sizeof p.h && p.h.magic == NL_MAGIC) take(&p, bytes - (int)sizeof p.h, &from);
+        if (L.met && bytes == sizeof(LvMet) && p.h.magic == LV_MEET_MAGIC && is(&from, &L.server)) met((const LvMet *)&p);
+        else if (bytes >= (int)sizeof p.h && p.h.magic == NL_MAGIC) take(&p, bytes - (int)sizeof p.h, &from);
     }
-    if (L.state == NL_CALLING && t - L.since > NL_ANSWER) gone(NL_NO_ANSWER);
+    if (L.met && L.state != NL_GONE) look_for_him(t);
+    if ((L.state == NL_CALLING || (L.met && L.state == NL_WAITING)) && t - L.since > NL_ANSWER) gone(NL_NO_ANSWER);
     if (L.state == NL_CONNECTED && t - L.heard > NL_ALIVE) gone(NL_SILENT);
     if (t - L.said < NL_AGAIN) return;
     L.said = t;
@@ -391,6 +512,11 @@ static void pump(void)
         const uint8_t ready = (uint8_t)L.ready;
         send_packet(K_ALIVE, &ready, 1);
         if (L.offered) send_packet(K_OFFER, L.agreement, NL_AGREEMENT);
+    }
+    if (L.met && L.state == NL_AGREED && t - L.alive > 2000) {      /* keeps the routers open while the match loads */
+        const uint8_t ready = 1;
+        L.alive = t;
+        send_packet(K_ALIVE, &ready, 1);
     }
 }
 
@@ -463,6 +589,7 @@ void nl_explain(char *text, int room)
     case NL_LEFT: snprintf(text, room, "%s has left.", who); break;
     case NL_SILENT: snprintf(text, room, "The connection to %s was lost.", who); break;
     case NL_NO_ANSWER:
+        if (L.met) { snprintf(text, room, "%s could not be reached.", who); break; }
         snprintf(text, room, "No answer from that address. Is the other player hosting? Check the address, and that Windows' firewall there lets the game through.");
         break;
     case NL_VERSION: snprintf(text, room, "%s has a different version of this port. Both players need the same one.", who); break;

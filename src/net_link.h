@@ -33,6 +33,10 @@ typedef enum {
 } NlReason;
 
 int nl_open(int port, const char *peer, const NlPlayer *me);    /* peer "address[:port]" = join, NULL = host */
+/* A match the server brought about (live_link.h): both have its key. The two look for each other with the server's help and
+ * play through it when there is no direct way. There is nothing to agree on any more: connected is NL_AGREED at once. */
+int nl_open_met(uint32_t server_ip, uint16_t server_port, const uint8_t key[16], int host, const NlPlayer *me);
+int nl_relayed(void);                                           /* it goes through the server */
 void nl_close(void);                                            /* says goodbye */
 NlState nl_state(void);
 /* The last thing that went wrong; name (16) gets whom it was about, "" when not known. For a host: about the last guest. */

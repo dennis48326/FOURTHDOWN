@@ -669,6 +669,7 @@ extern "C" void nfl_settings_load(NflSettings* s) {
     else if (k == "online_name") { if (!v.empty()) std::snprintf(s->online_name, sizeof s->online_name, "%s", v.c_str()); }
     else if (k == "online_port") s->online_port = n >= 1024 && n <= 65535 ? n : NL_PORT;
     else if (k == "online_quarter") s->online_quarter = std::clamp(n, 1, 15);
+    else if (k == "online_server") std::snprintf(s->online_server, sizeof s->online_server, "%s", v.c_str());
     else if (k == "online_recent") std::snprintf(s->online_recent, sizeof s->online_recent, "%s", v.c_str());
     else if (k == "playbook_teams") s->playbook_all = v == "all";
   }
@@ -696,6 +697,7 @@ extern "C" void nfl_settings_save(const NflSettings* s) {
   f << "online_name=" << s->online_name << "\n";
   f << "online_port=" << s->online_port << "\n";
   f << "online_quarter=" << s->online_quarter << "\n";
+  f << "online_server=" << s->online_server << "\n";
   f << "online_recent=" << s->online_recent << "\n";
   f.close();
   std::error_code ec;

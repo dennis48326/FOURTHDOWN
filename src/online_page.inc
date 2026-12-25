@@ -140,8 +140,16 @@ void page_online(Launcher& l) {
                    [](ImGuiInputTextCallbackData* d) { return d->EventChar < 32 || d->EventChar > 126 ? 1 : 0; });
   ImGui::SameLine();
   ImGui::TextColored(kGreyDim, "The other player sees it");
-  ImGui::Dummy(ImVec2(1, 6 * g_s));
   const bool ready = l.game.ok && s.online_name[0];
+
+  ImGui::AlignTextToFramePadding();
+  ImGui::TextColored(kGrey, "Server");
+  ImGui::SameLine(label);
+  ImGui::SetNextItemWidth(280 * g_s);
+  ImGui::InputTextWithHint("##server", "none", s.online_server, sizeof s.online_server, ImGuiInputTextFlags_CharsNoBlank);
+  ImGui::SameLine(0, 24 * g_s);
+  ImGui::TextColored(s.online_server[0] ? kGold : kGreyDim, s.online_server[0] ? "KICKOFF, then XBOX LIVE in the main menu" : "For the game's XBOX LIVE menu");
+  ImGui::Dummy(ImVec2(1, 6 * g_s));
 
   heading("HOST");
   ImGui::AlignTextToFramePadding();

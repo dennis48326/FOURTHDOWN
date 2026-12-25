@@ -28,6 +28,7 @@ typedef struct {
     char online_name[16];  /* online_name=   what the other player sees */
     int  online_port;      /* online_port=   UDP, hosting */
     int  online_quarter;   /* online_quarter= minutes, hosting */
+    char online_server[128]; /* online_server= in place of Xbox Live: address[:port], empty = none */
     char online_recent[512]; /* online_recent= addresses joined before, '|' between them */
     int  playbook_all;     /* playbook_teams= own (0: only the teams they were made from) | all: the first one for the rest */
 } NflSettings;

@@ -392,6 +392,36 @@ Launcher page ONLINE: two PCs on one network play a match, without Xbox Live or 
 - Known: without a saved profile the game opens its name keyboard in the main menu; the match starts over it, and it cannot
   be filled in while waiting.
 
+## Our own server instead of Xbox Live (2026-12-24)
+
+`fourthdown-server` (built with the game, or alone and for Linux from `server/`; its guide is `server/README.md`) answers what the
+game asked Xbox Live. Launcher page ONLINE: a name and the server's address, KICKOFF, then XBOX LIVE in the main menu. The menus are the
+game's own, unchanged. HOST and JOIN above work without a server as before.
+
+- Works: sign-in, Quick Match, OptiMatch, Create Match, the challenge, friends, invitations, the player's card, records of ranked
+  matches, signing out and in, pausing and leaving a match, coming back to the menus afterwards.
+- Empty or refused, in the game's words: leaderboards, messages, news, downloads, leagues, guests, voice.
+- `src/live_proto.h/.c`: the messages, their seals (HMAC-SHA-256), sending again what was lost. The game and the server share it.
+- `src/live_link.h/.c`: the game's connection to the server, a thread of its own. The player's key: `nfl2k5_online.key`.
+- `src/live.inc`: the game's Xbox Live library functions (0x499xxx to 0x4A6xxx), answered from that. `src/live_none.inc`: those that
+  only fail. A challenge accepted leads to `nl_open_met` (`net_link.c`): both PCs learn from the server where the other one is and
+  try each other's addresses; after a while without an answer the match goes through the server. From there on it is the same match as
+  with HOST / JOIN (`netplay.inc`).
+- A failed "read" never shows in the menus: a record that stays 0 for everybody was one function too many in `live_none.inc`
+  (0x49A339, asked after the read is done).
+- The game draws no bar for a ping of 0 ms.
+- "Go to the Xbox Dashboard" (`xdk_XLaunchNewImageA` without a program) ends the game and opens the launcher, for an account on its
+  ONLINE page.
+- A failed message looked like a sent one after "Sending Message."; `sub_002C3330` now makes the game say that it could not be sent.
+- A tie counts as a "drop" for both: the game's own rule (0x12A4E0 leaves the result empty).
+- Tests: `NFL_LIVE=<address>` and `NFL_NET_NAME` (what the launcher sets), `NFL_LIVE_TRACE=1`, `NFL_NET_RELAY=1` (never direct),
+  `NFL_NET_BIND=127.0.0.1`, `NFL_NET_CLOCK=20:4 NFL_NET_LEAD=7` (a short match with a winner).
+- Settings: `NFL_LIVE=<address[:port]>`, `NFL_NET_NAME=<name>` (the launcher sets both). Tests: `NFL_LIVE_KEY=<file>`,
+  `NFL_LIVE_TRACE=1` (records, a match's details), `NFL_LIVE_QUARTER=<minutes>` (both the same), `NFL_NET_RELAY=1` (through the server),
+  `NFL_PAD_FILE=<file>`: a pad driven from outside while the game runs, a line each: `<button>[:<ms>]`, `wait:<ms>`,
+  `shot:<file.bmp>`, `random:<number>` (presses anything; 0 = off), `quit`.
+- The server is tested from outside with `python server/test_server.py <program>`.
+
 ## Two copies (2026-12-24)
 
 A match between two copies of the game over UDP, started by settings (tests). The

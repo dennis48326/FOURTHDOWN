@@ -136,6 +136,57 @@ static SHORT flip_y(Sint16 v) { return (SHORT)(v == -32768 ? 32767 : -v); }
 /* NFL_PAD_TEST="<ms>:<button>[:<hold ms>],...": scripted presses on port 0,
  * timed from the first poll (hold default 150 ms). Buttons: A B X Y WHITE
  * BLACK LT RT START BACK UP DOWN LEFT RIGHT. For unattended test runs. */
+static void pad_press(XBOX_GAMEPAD *p, const char *name)
+{
+    static const struct { const char *name; int analog; WORD digital; } all[] = {
+        {"A", XBOX_BUTTON_A, 0}, {"B", XBOX_BUTTON_B, 0}, {"X", XBOX_BUTTON_X, 0}, {"Y", XBOX_BUTTON_Y, 0},
+        {"WHITE", XBOX_BUTTON_WHITE, 0}, {"BLACK", XBOX_BUTTON_BLACK, 0}, {"LT", XBOX_BUTTON_LTRIGGER, 0}, {"RT", XBOX_BUTTON_RTRIGGER, 0},
+        {"START", 0, XBOX_GAMEPAD_START}, {"BACK", 0, XBOX_GAMEPAD_BACK}, {"UP", 0, XBOX_GAMEPAD_DPAD_UP}, {"DOWN", 0, XBOX_GAMEPAD_DPAD_DOWN},
+        {"LEFT", 0, XBOX_GAMEPAD_DPAD_LEFT}, {"RIGHT", 0, XBOX_GAMEPAD_DPAD_RIGHT},
+        {"LS", 0, XBOX_GAMEPAD_LEFT_THUMB}, {"RS", 0, XBOX_GAMEPAD_RIGHT_THUMB}};
+    for (int i = 0; i < (int)(sizeof all / sizeof all[0]); ++i)
+        if (!_stricmp(name, all[i].name)) {
+            if (all[i].digital) p->wButtons |= all[i].digital;
+            else p->bAnalogButtons[all[i].analog] = 255;
+        }
+}
+
+/* NFL_PAD_FILE=<file>: the same from a file that somebody adds lines to while the game runs, one after the other:
+ * <button>[:<hold ms>], wait:<ms>, shot:<file.bmp> (the window's picture), quit, random:<number> (from then on NFL_PAD_RANDOM's). */
+static unsigned s_pad_random_now = 1;
+static void pad_file(XBOX_GAMEPAD *p)
+{
+    extern void gfx_shot_next_frame(const char *path);
+    static const char *path;
+    static int init;
+    static long at;
+    static char what[300];
+    static ULONGLONG until, rest, looked;
+    const ULONGLONG now = GetTickCount64();
+    if (!init) { init = 1; path = getenv("NFL_PAD_FILE"); if (path) path = _strdup(path); }
+    if (!path || !*path) return;
+    if (now < until) { pad_press(p, what); return; }
+    if (now < rest || now - looked < 20) return;
+    looked = now;
+    FILE *f = fopen(path, "rb");
+    if (!f) return;
+    char line[400];
+    fseek(f, at, SEEK_SET);
+    if (fgets(line, sizeof line, f) && strchr(line, '\n')) {
+        at = ftell(f);
+        line[strcspn(line, "\r\n")] = 0;
+        char *more = strchr(line, ':');
+        if (more) *more++ = 0;
+        const unsigned long n = more ? strtoul(more, NULL, 0) : 150;
+        if (!strcmp(line, "wait")) rest = now + n;
+        else if (!strcmp(line, "shot") && more) gfx_shot_next_frame(more);
+        else if (!strcmp(line, "quit")) _exit(0);
+        else if (!strcmp(line, "random")) s_pad_random_now = n;
+        else { strcpy(what, line); until = now + n; rest = until + 250; }
+    }
+    fclose(f);
+}
+
 static void pad_test(XBOX_GAMEPAD *p)
 {
     /* A copy: the pointer getenv returns goes stale when the runtime
@@ -165,20 +216,7 @@ static void pad_test(XBOX_GAMEPAD *p)
         int n = sscanf(tok, "%lu:%15[A-Za-z]:%lu", &at, name, &hold);
         if (n < 2 || now < at || now >= at + hold)
             continue;
-        if (!_stricmp(name, "A"))          p->bAnalogButtons[XBOX_BUTTON_A] = 255;
-        else if (!_stricmp(name, "B"))     p->bAnalogButtons[XBOX_BUTTON_B] = 255;
-        else if (!_stricmp(name, "X"))     p->bAnalogButtons[XBOX_BUTTON_X] = 255;
-        else if (!_stricmp(name, "Y"))     p->bAnalogButtons[XBOX_BUTTON_Y] = 255;
-        else if (!_stricmp(name, "WHITE")) p->bAnalogButtons[XBOX_BUTTON_WHITE] = 255;
-        else if (!_stricmp(name, "BLACK")) p->bAnalogButtons[XBOX_BUTTON_BLACK] = 255;
-        else if (!_stricmp(name, "LT"))    p->bAnalogButtons[XBOX_BUTTON_LTRIGGER] = 255;
-        else if (!_stricmp(name, "RT"))    p->bAnalogButtons[XBOX_BUTTON_RTRIGGER] = 255;
-        else if (!_stricmp(name, "START")) p->wButtons |= XBOX_GAMEPAD_START;
-        else if (!_stricmp(name, "BACK"))  p->wButtons |= XBOX_GAMEPAD_BACK;
-        else if (!_stricmp(name, "UP"))    p->wButtons |= XBOX_GAMEPAD_DPAD_UP;
-        else if (!_stricmp(name, "DOWN"))  p->wButtons |= XBOX_GAMEPAD_DPAD_DOWN;
-        else if (!_stricmp(name, "LEFT"))  p->wButtons |= XBOX_GAMEPAD_DPAD_LEFT;
-        else if (!_stricmp(name, "RIGHT")) p->wButtons |= XBOX_GAMEPAD_DPAD_RIGHT;
+        pad_press(p, name);
     }
 }
 
@@ -196,6 +234,11 @@ static void pad_random(XBOX_GAMEPAD *p)
         init = 1;
         on = e && sscanf(e, "%u:%lu:%lu", &seed, &from, &until) >= 1;
         t0 = now;
+    }
+    if (s_pad_random_now != 1) {        /* NFL_PAD_FILE's: 0 = no more */
+        on = s_pad_random_now != 0;
+        if (on) { seed = s_pad_random_now; from = 0; until = 0xFFFFFFFFul; }
+        s_pad_random_now = 1;
     }
     if (!on || now - t0 < from || now - t0 > until)
         return;
@@ -276,6 +319,7 @@ DWORD xbox_InputGetState(DWORD port, XBOX_INPUT_STATE *st)
     }
     if (port == 0) {
         pad_test(p);
+        pad_file(p);
         pad_random(p);
     }
     if (netplay_holds_pads())

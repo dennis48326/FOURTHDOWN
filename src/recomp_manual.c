@@ -92,6 +92,10 @@ recomp_func_t recomp_lookup_manual(uint32_t xbox_va)
     extern recomp_func_t create_plays_lookup(uint32_t va);
     if (xbox_va - 0x001425A4u < 3u)
         return create_plays_lookup(xbox_va);
+    /* under the box "Contacting ..." (live.inc) */
+    extern recomp_func_t live_lookup(uint32_t va);
+    if (xbox_va == 0x0014E4A5u)
+        return live_lookup(xbox_va);
     /* the four menu handlers: once a frame, the play designer's TEST (play_test.inc) */
     extern recomp_func_t play_test_lookup(uint32_t va);
     if (xbox_va - 0x000F3DA0u <= 0x350u) {
