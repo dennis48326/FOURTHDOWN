@@ -58,7 +58,7 @@ whether the launcher shows at start), DISPLAY (aspect ratio, windowed / full scr
 size), GRAPHICS (antialiasing, anisotropic filtering), CONTROLS (the keyboard map, pads
 found), PLAYBOOK (own plays: see "Play designer"), ONLINE (see "Play online"). KICKOFF (or Enter / Start) starts the game. Settings: `nfl2k5.ini` next to the exe
 (`game= fullscreen= window=WxH aspect=4:3|16:9|stretch resolution=auto|1..8 msaa=1|2|4|8
-aniso=1|2|4|8|16 audio= launcher= playbook=<name>|<name>... playbook_teams=own|all online_name= online_port= online_quarter=<minutes> server_override=<address[:port]> online_recent=<address>|<address>...`), applied as environment variables:
+aniso=1|2|4|8|16 audio= ticker=0|1 launcher= playbook=<name>|<name>... playbook_teams=own|all online_name= online_port= online_quarter=<minutes> server_override=<address[:port]> online_recent=<address>|<address>...`), applied as environment variables:
 
 - Resolution: `NFL_RENDER_SCALE=<n>|auto`. Every render target is made n times the size the
   game asked for (640x480 or 720x480); the game keeps its own coordinates (the vertex shader
@@ -230,6 +230,17 @@ main.c) and `pump_events` takes the events out of SDL's queue.
 The black time was printing: ~4500 lines at ~3 ms each into the console window. The exe has no console any more; the
 output goes to `nfl2k5.log` beside it (the designer's window: `nfl2k5_designer.log`), or where it is redirected.
 Check starts from the launcher without redirecting (`Start-Process`), not only with a redirected log: that hid both.
+
+## Live scores ticker (2026-12-25)
+
+GAME page, LIVE SCORES TICKER (`ticker=1`, off by default; `NFL_TICKER=1`): this week's real NFL games under the picture, laid out like
+the BottomLine of ESPN's broadcasts from 2014 to 2018. `src/ticker.cpp`. The picture gets a little smaller; nothing of it is covered.
+
+- Scores: `site.api.espn.com/.../nfl/scoreboard`, the data behind espn.com/nfl/scoreboard, every 30 s while a game is on, else every
+  15 minutes at most and at the next kickoff. It is not an official interface: it can change or stop, and then the ticker says so.
+- Logos: ESPN's picture server, at each start. They belong to the teams and ESPN: they are not in this repository and not kept on disk.
+- Games on now come first, then results, then the ones to come (kickoff in the PC's own time zone). A score that changes is shown at once.
+- Test: `NFL_TICKER_FILE=<json>` in place of the address, read every 2 seconds.
 
 ## Play designer (first version, 2026-12-23)
 

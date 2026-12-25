@@ -62,6 +62,7 @@ set(GAME_SOURCES
     src/live_link.c      # the connection to the server that takes Xbox Live's place
     src/live_proto.c     # what the two say to each other
     src/net_overlay.cpp  # its messages over the picture
+    src/ticker.cpp       # the real NFL's scores under the picture
     src/prof.c           # NFL_PROF sampling profiler (debug aid)
     src/launcher.cpp     # the start-up launcher (Dear ImGui), nfl2k5.ini
 )
@@ -105,7 +106,7 @@ target_include_directories(${PROJECT_NAME} PRIVATE
     ${XBOXRECOMP_DIR}/src/input       # xinput_xbox.h, keyboard.h
     ${NFL_IMGUI_DIR} ${NFL_IMGUI_DIR}/backends
 )
-target_link_libraries(${PROJECT_NAME} PRIVATE SDL3::SDL3 d3dcompiler dbghelp winmm ws2_32 iphlpapi)
+target_link_libraries(${PROJECT_NAME} PRIVATE SDL3::SDL3 d3dcompiler dbghelp winmm ws2_32 iphlpapi winhttp windowscodecs ole32)
 add_custom_command(TARGET ${PROJECT_NAME} POST_BUILD COMMAND ${CMAKE_COMMAND} -E
     copy_if_different $<TARGET_FILE:SDL3::SDL3> $<TARGET_FILE_DIR:${PROJECT_NAME}>)
 

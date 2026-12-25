@@ -357,6 +357,7 @@ static void apply_settings(const NflSettings *s, int overwrite)
     set_option("NFL_MSAA", s->msaa > 1 ? buf : NULL, overwrite);
     snprintf(buf, sizeof buf, "%d", s->aniso);
     set_option("NFL_ANISO", s->aniso > 1 ? buf : NULL, overwrite);
+    set_option("NFL_TICKER", s->ticker ? "1" : NULL, overwrite);
     set_option("RECOMP_MUTE", s->audio ? NULL : "1", overwrite);
     snprintf(buf, sizeof buf, "%d", s->scale);
     set_option("NFL_RENDER_SCALE", s->scale ? buf : "auto", overwrite);

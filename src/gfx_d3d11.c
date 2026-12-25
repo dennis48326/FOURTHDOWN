@@ -43,6 +43,8 @@ extern void nfl_input_pump_event(const SDL_Event *e);   /* input_sdl.c */
 extern void nfl_escape_to_launcher(void);               /* main.c */
 extern void netplay_quit(void), netplay_frame(void);    /* netplay.inc */
 extern void net_overlay(ID3D11Device *dev, ID3D11DeviceContext *ctx, int w, int h);     /* net_overlay.cpp */
+extern int ticker_height(int h);                                                        /* ticker.cpp */
+extern void ticker_draw(ID3D11Device *dev, ID3D11DeviceContext *ctx, int w, int h);
 
 /* ── Device ────────────────────────────────────────────────────────────── */
 
@@ -2202,9 +2204,9 @@ void gfx_clear(uint32_t flags, uint32_t argb, float z, uint32_t stencil)
  * picture is shown in the window (as present places it), 1..8. */
 static uint32_t auto_scale(void)
 {
-    float ph = (float)s_sc_h;
+    float ph = (float)(s_sc_h - ticker_height((int)s_sc_h));
     uint32_t n;
-    if (s_aspect > 0 && s_sc_h && (float)s_sc_w / (float)s_sc_h < s_aspect)
+    if (s_aspect > 0 && s_sc_h && (float)s_sc_w / ph < s_aspect)
         ph = (float)s_sc_w / s_aspect;
     n = (uint32_t)((ph + 479.0f) / 480.0f);
     return n < 1 ? 1 : n > 8 ? 8 : n;
@@ -3166,7 +3168,8 @@ void gfx_present(void)
     {
         /* The picture in the window: 4:3 or 16:9 with black bars, or filling
          * it (NFL_ASPECT). */
-        D3D11_VIEWPORT vp = {0, 0, (float)s_sc_w, (float)s_sc_h, 0, 1};
+        const float room = (float)(s_sc_h - ticker_height((int)s_sc_h));    /* (the ticker is under it) */
+        D3D11_VIEWPORT vp = {0, 0, (float)s_sc_w, room, 0, 1};
         float black[4] = {0, 0, 0, 1};
         if (s_aspect > 0 && s_sc_h) {
             if (vp.Width / vp.Height > s_aspect) {
@@ -3174,7 +3177,7 @@ void gfx_present(void)
                 vp.TopLeftX = (float)(int)(((float)s_sc_w - vp.Width) / 2);
             } else {
                 vp.Height = (float)(int)(vp.Width / s_aspect + 0.5f);
-                vp.TopLeftY = (float)(int)(((float)s_sc_h - vp.Height) / 2);
+                vp.TopLeftY = (float)(int)((room - vp.Height) / 2);
             }
         }
         ID3D11DeviceContext_OMSetRenderTargets(s_ctx, 1, &s_back_rtv, NULL);
@@ -3203,6 +3206,7 @@ void gfx_present(void)
             }
         }
     }
+    ticker_draw(s_dev, s_ctx, (int)s_sc_w, (int)s_sc_h);
     net_overlay(s_dev, s_ctx, (int)s_sc_w, (int)s_sc_h);
     if (s_ps_mode == 3) pc_check(show);
     maybe_save_frame(show);

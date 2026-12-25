@@ -376,6 +376,10 @@ void page_game(Launcher& l) {
   ImGui::SameLine(0, 40 * g_s);
   toggle("Show this launcher when the game starts", &s.show_launcher);
   note("Escape in the game always comes back here.");
+  ImGui::Dummy(ImVec2(1, 10 * g_s));
+  heading("LIVE SCORES TICKER");
+  toggle("Show the real NFL's scores under the game", &s.ticker);
+  note("This week's games as on a sports broadcast, live from ESPN's scoreboard. Needs the internet.");
 }
 
 void page_display(Launcher& l) {
@@ -665,6 +669,7 @@ extern "C" void nfl_settings_load(NflSettings* s) {
     else if (k == "aniso") s->aniso = clamp_choice(n, {1, 2, 4, 8, 16}, 1);
     else if (k == "resolution") s->scale = v == "auto" ? 0 : std::clamp(n, 1, 8);
     else if (k == "audio") s->audio = n != 0;
+    else if (k == "ticker") s->ticker = n != 0;
     else if (k == "launcher") s->show_launcher = n != 0;
     else if (k == "playbook") std::snprintf(s->playbooks, sizeof s->playbooks, "%s", v.find_first_of("\\/:") == std::string::npos ? v.c_str() : "");
     else if (k == "online_name") { if (!v.empty()) std::snprintf(s->online_name, sizeof s->online_name, "%s", v.c_str()); }
@@ -692,6 +697,7 @@ extern "C" void nfl_settings_save(const NflSettings* s) {
   if (s->scale) f << s->scale; else f << "auto";
   f << "\n";
   f << "audio=" << (s->audio ? 1 : 0) << "\n";
+  f << "ticker=" << (s->ticker ? 1 : 0) << "\n";
   f << "launcher=" << (s->show_launcher ? 1 : 0) << "\n";
   f << "playbook=" << s->playbooks << "\n";
   f << "playbook_teams=" << (s->playbook_all ? "all" : "own") << "\n";

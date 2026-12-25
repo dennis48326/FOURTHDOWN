@@ -23,6 +23,7 @@ typedef struct {
     int  msaa;             /* msaa=       1 (off), 2, 4, 8 */
     int  aniso;            /* aniso=      1 (the game's own), 2, 4, 8, 16 */
     int  scale;            /* resolution= auto (0) or 1..8 x the game's 640x480 / 720x480 */
+    int  ticker;           /* ticker=     1 = the real NFL's scores under the picture (ticker.cpp) */
     int  audio;            /* audio=      0 = muted */
     int  show_launcher;    /* launcher=   open the launcher when started by hand */
     char playbooks[2048];  /* playbook=   the books in use, <exe dir>\playbooks\<name>.pb (play_designer.inc), '|' between
