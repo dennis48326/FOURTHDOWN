@@ -4,6 +4,8 @@
 extern "C" void netplay_me(NlPlayer* me, const char* name, const char* game_dir);  // netplay.inc
 
 struct Online {
+  std::string asked;         // the server ld_... was last asked about
+  double typed = 0;          // when the server's address changed
   std::future<int> opening;  // reads the game files, looks the address up
   bool failed = false;       // the last nl_open
   double connectedAt = -1;
@@ -74,6 +76,63 @@ void big_line(const ImVec4& c, const char* text) {
   ImGui::PopFont();
 }
 
+// Who the player is on the server: his Discord account, or just the name above. True = the name is the server's.
+bool server_account(NflSettings& s, float label) {
+  char name[16] = "", why[256] = "";
+  const std::string server = s.online_server;
+  if (server != g_o.asked) {
+    if (server.empty()) { g_o.asked = server; ld_stop(); return false; }
+    if (!g_o.typed) g_o.typed = now_s();
+    if (ImGui::IsAnyItemActive()) g_o.typed = now_s();
+    if (now_s() - g_o.typed < 0.8) return false;
+    g_o.typed = 0;
+    g_o.asked = server;
+    ld_ask(server.c_str());
+  }
+  if (server.empty()) return false;
+  const LdState st = ld_state();
+  ld_explain(why, sizeof why);
+  if (st == LD_LINKED) {
+    ld_name(name, sizeof name);
+    if (std::strcmp(s.online_name, name)) {
+      std::snprintf(s.online_name, sizeof s.online_name, "%s", name);
+      nfl_settings_save(&s);
+    }
+  }
+  ImGui::AlignTextToFramePadding();
+  ImGui::TextColored(kGrey, "Account");
+  ImGui::SameLine(label);
+  const auto again = [&](const char* text) { if (ImGui::Button(text)) ld_ask(server.c_str()); ImGui::SameLine(0, 24 * g_s); };
+  switch (st) {
+    case LD_ASKING: ImGui::TextColored(kGreyDim, "Asking the server..."); break;
+    case LD_NAMES: ImGui::TextColored(kGreyDim, "This server goes by the name above"); break;
+    case LD_UNLINKED:
+      if (ImGui::Button("  SIGN IN WITH DISCORD  ")) { nfl_settings_save(&s); ld_link(server.c_str()); }
+      ImGui::SameLine(0, 24 * g_s);
+      ImGui::TextColored(why[0] ? kGold : kGreyDim, "%s", why[0] ? why : "Once on this PC. It opens your browser.");
+      break;
+    case LD_BROWSER:
+      if (ImGui::Button("  CANCEL  ")) { ld_ask(server.c_str()); break; }
+      ImGui::SameLine();
+      if (ImGui::Button("  OPEN THE PAGE AGAIN  ")) ld_open_browser();
+      ImGui::SameLine(0, 24 * g_s);
+      ImGui::TextColored(kGold, "Go on in your browser");
+      break;
+    case LD_LINKING: ImGui::TextColored(kGreyDim, "The server asks Discord..."); break;
+    case LD_LINKED:
+      ImGui::TextColored(kOk, "Discord: %s", name);
+      ImGui::SameLine(0, 24 * g_s);
+      if (ImGui::Button("  SIGN OUT  ")) ld_unlink(server.c_str());
+      break;
+    case LD_FAILED:
+      again("  TRY AGAIN  ");
+      ImGui::TextColored(kGold, "%s", why);
+      break;
+    default: again("  CHECK  "); ImGui::NewLine(); break;
+  }
+  return st == LD_LINKED;
+}
+
 void page_online(Launcher& l) {
   NflSettings& s = *l.s;
   const float label = 130 * g_s;
@@ -136,10 +195,13 @@ void page_online(Launcher& l) {
   ImGui::TextColored(kGrey, "Your name");
   ImGui::SameLine(label);
   ImGui::SetNextItemWidth(240 * g_s);
+  static bool theirs = false;              // (the server's name for us, from Discord)
+  ImGui::BeginDisabled(theirs);
   ImGui::InputText("##name", s.online_name, sizeof s.online_name, ImGuiInputTextFlags_CallbackCharFilter,
                    [](ImGuiInputTextCallbackData* d) { return d->EventChar < 32 || d->EventChar > 126 ? 1 : 0; });
+  ImGui::EndDisabled();
   ImGui::SameLine();
-  ImGui::TextColored(kGreyDim, "The other player sees it");
+  ImGui::TextColored(kGreyDim, theirs ? "Your Discord name" : "The other player sees it");
   const bool ready = l.game.ok && s.online_name[0];
 
   ImGui::AlignTextToFramePadding();
@@ -148,7 +210,9 @@ void page_online(Launcher& l) {
   ImGui::SetNextItemWidth(280 * g_s);
   ImGui::InputTextWithHint("##server", "none", s.online_server, sizeof s.online_server, ImGuiInputTextFlags_CharsNoBlank);
   ImGui::SameLine(0, 24 * g_s);
-  ImGui::TextColored(s.online_server[0] ? kGold : kGreyDim, s.online_server[0] ? "KICKOFF, then XBOX LIVE in the main menu" : "For the game's XBOX LIVE menu");
+  const bool play = s.online_server[0] && (theirs || ld_state() == LD_NAMES);
+  ImGui::TextColored(play ? kGold : kGreyDim, play ? "KICKOFF, then XBOX LIVE in the main menu" : "For the game's XBOX LIVE menu");
+  theirs = server_account(s, label);
   ImGui::Dummy(ImVec2(1, 6 * g_s));
 
   heading("HOST");

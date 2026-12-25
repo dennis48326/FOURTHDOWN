@@ -38,6 +38,7 @@ using Socket = SOCKET;
 #include <unistd.h>
 using Socket = int;
 #endif
+#include "discord.hpp"
 #include "live_proto.h"
 
 namespace fs = std::filesystem;
@@ -59,6 +60,8 @@ struct Options {
   std::string bind, data = "server_data", name = "FOURTHDOWN";
   size_t players = 200, accounts = 20000;
   bool closed = false, verbose = false;
+  std::vector<std::string> address;        // what players may type in to link an account, in lower case; none = anything
+  u64 discord = 0;                         // the app's number (discord.txt): players are who Discord says
 } g_opt;
 
 volatile std::sig_atomic_t g_stop = 0;
@@ -127,6 +130,8 @@ struct Account {
   u64 xuid = 0;
   std::string name;
   u8 verifier[32] = {};
+  u64 discord = 0;                         // his number there
+  std::vector<Bytes> keys;                 // with Discord: the verifiers of his PCs, the newest last
   long day = 0;                            // last here (days since 1970)
   std::set<u64> friends, asked, blocked;   // asked: requests of his that wait for an answer
   std::map<std::pair<u32, uint16_t>, Stat> stats;
@@ -134,6 +139,9 @@ struct Account {
 
 std::map<u64, std::unique_ptr<Account>> g_accounts;
 std::map<std::string, Account*> g_names;   // in lower case
+std::map<u64, Account*> g_discord;         // by Discord's number
+std::map<Bytes, std::pair<Account*, Bytes>> g_keys;    // lv_who: whose key, and the key
+constexpr size_t kKeys = 5;
 std::set<std::string> g_banned;
 u8 g_id[16];                               // this server's own number, for good
 u64 g_next = 1;
@@ -143,6 +151,7 @@ u64 g_saved = 0;
 std::string lower(std::string s) { for (char& c : s) if (c >= 'A' && c <= 'Z') c += 32; return s; }
 long today() { return long(std::time(nullptr) / 86400); }
 Account* account(u64 xuid) { auto i = g_accounts.find(xuid); return i == g_accounts.end() ? nullptr : i->second.get(); }
+Bytes who_is(const Bytes& verifier) { Bytes w(16); lv_who(verifier.data(), w.data()); return w; }
 fs::path file(const char* name) { return fs::path(g_opt.data) / name; }
 
 bool save() {
@@ -152,6 +161,8 @@ bool save() {
     f << "fourthdown-server 1\nid " << hex(g_id, 16) << "\nnext " << g_next << "\n";
     for (const auto& [x, a] : g_accounts) {
       f << "player " << x << " " << hex(a->verifier, 32) << " " << a->day << " " << a->name << "\n";
+      if (a->discord) f << "discord " << x << " " << a->discord << "\n";
+      for (const Bytes& k : a->keys) f << "key " << x << " " << hex(k.data(), 32) << "\n";
       for (u64 o : a->friends) f << "friend " << x << " " << o << "\n";
       for (u64 o : a->asked) f << "asked " << x << " " << o << "\n";
       for (u64 o : a->blocked) f << "blocked " << x << " " << o << "\n";
@@ -194,6 +205,14 @@ bool load() {
       std::getline(s, a->name);
       g_names[lower(a->name)] = a.get();
       g_accounts[a->xuid] = std::move(a);
+    } else if (what == "discord") {
+      s >> x >> o;
+      if (Account* a = account(x); a && s) { a->discord = o; g_discord[o] = a; }
+    } else if (what == "key") {
+      Bytes k(32);
+      s >> x >> what;
+      if (!s || !unhex(what, k.data(), 32)) return false;
+      if (Account* a = account(x)) { a->keys.push_back(k); g_keys[who_is(k)] = {a, k}; }
     } else if (what == "friend" || what == "asked" || what == "blocked") {
       s >> x >> o;
       if (Account* a = account(x)) (what == "friend" ? a->friends : what == "asked" ? a->asked : a->blocked).insert(o);
@@ -222,6 +241,23 @@ bool load_banned() {
   }
   log("banned.txt: %zu name%s", g_banned.size(), g_banned.size() == 1 ? "" : "s");
   return true;
+}
+
+// discord.txt in the data folder: "id <number>" and "secret <text>", from Discord's page for the app. No file: names and keys only.
+bool load_discord(std::string& secret) {
+  std::ifstream f(file("discord.txt"));
+  if (!f) return true;
+  for (std::string line; std::getline(f, line);) {
+    size_t p = 0;                          // the word, then spaces, "=" or ":", then the rest up to a space
+    while (p < line.size() && !std::isalpha(u8(line[p]))) ++p;     // (Notepad's mark at the start of a file too)
+    const size_t q = std::min(line.find_first_of(" \t=:", p), line.size());
+    const std::string what = line.substr(p, q - p);
+    p = std::min(line.find_first_not_of(" \t=:", q), line.size());
+    const std::string v = line.substr(p, line.find_first_of(" \t\r", p) - p);
+    if (lower(what) == "id") g_opt.discord = std::strtoull(v.c_str(), nullptr, 10);
+    else if (lower(what) == "secret") secret = v;
+  }
+  return g_opt.discord && !secret.empty();
 }
 
 // ---- Who is here -------------------------------------------------------------------------------------------
@@ -263,7 +299,7 @@ struct Match {
 };
 std::vector<std::unique_ptr<Match>> g_matches;
 std::map<u64, std::pair<Match*, int>> g_places;   // match sockets by their address
-struct Caller { Bucket hello, names; u64 at = 0; };
+struct Caller { Bucket hello, names, links; u64 at = 0; };
 std::map<u32, Caller> g_callers;           // by IP address
 u8 g_cookie_secret[32];
 
@@ -376,6 +412,7 @@ void welcome(Client& c) {
   w.xuid = c.a->xuid;
   w.players = uint16_t(g_online.size());
   std::strncpy(w.server, g_opt.name.c_str(), sizeof w.server - 1);
+  std::strncpy(w.name, c.a->name.c_str(), sizeof w.name - 1);
   send_to(c.at, b, lv_seal(&c.pipe, b, LV_WELCOME, 0, &w, sizeof w));
 }
 
@@ -398,11 +435,18 @@ void login(const sockaddr_in& from, const LvLogin& l) {
   for (auto& [id, c] : g_clients)          // our answer was lost: again
     if (!c->gone && !std::memcmp(c->nonce, l.nonce, 16) && place(c->at) == place(from)) { welcome(*c); return; }
   if (l.version != LV_VERSION) return refuse(LV_OTHER_VERSION);
-  const std::string name(l.name, strnlen(l.name, 15));
+  std::string name(l.name, strnlen(l.name, 15));
+  Bytes linked;
+  if (g_opt.discord) {                     // his key says who he is; the name is Discord's
+    const auto k = g_keys.find(Bytes(l.who, l.who + 16));
+    if (k == g_keys.end()) return refuse(LV_NEEDS_DISCORD);
+    linked = k->second.second;
+    name = k->second.first->name;
+  }
   if (!good_name(name)) return refuse(LV_BAD_NAME);
   if (g_banned.count(lower(name))) return refuse(LV_BANNED);
   auto known = g_names.find(lower(name));
-  const u8* verifier = known != g_names.end() ? known->second->verifier : l.verifier;
+  const u8* verifier = g_opt.discord ? linked.data() : known != g_names.end() ? known->second->verifier : l.verifier;
   if (known == g_names.end() && !l.is_new) return refuse(g_opt.closed ? LV_CLOSED : LV_NO_ACCOUNT);
   lv_prove(verifier, l.nonce, l.cookie, 1, proof);
   if (!lv_same(proof, l.proof, 32)) return refuse(LV_NAME_TAKEN);
@@ -449,6 +493,143 @@ void login(const sockaddr_in& from, const LvLogin& l) {
   int asks = 0;
   for (auto& [x, f] : g_accounts) if (f->asked.count(a->xuid) && !a->blocked.count(x) && ++asks < 20) show(me, *f);
   show_friends(*a);
+}
+
+// ---- With Discord --------------------------------------------------------------------------------------------
+
+struct Link {                              // a player who comes from Discord's page
+  sockaddr_in from{};
+  LvLinked is{};                           // LV_WAIT until Discord has answered
+  Bytes verifier;
+  u64 at = 0;
+};
+std::map<Bytes, Link> g_links;             // by nonce
+
+void unlink(const Bytes& who) {
+  const auto i = g_keys.find(who);
+  if (i == g_keys.end()) return;
+  auto& k = i->second.first->keys;
+  k.erase(std::remove(k.begin(), k.end(), i->second.second), k.end());
+  g_keys.erase(i);
+  g_dirty = true;
+}
+
+// A Discord user name as the game can show it, and nobody else's here.
+std::string free_name(const std::string& from, const Account* self) {
+  std::string n;
+  for (char c : from) if ((c >= '0' && c <= '9') || (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || c == '.') n += c;
+    else if (c == '_') n += '-';              // (the game has no "_", Discord's names no "-")
+  if (n.empty()) n = "player";
+  n.resize(std::min<size_t>(n.size(), 15));
+  for (int i = 1;; ++i) {
+    const std::string more = i == 1 ? "" : std::to_string(i), t = n.substr(0, 15 - more.size()) + more;
+    const auto k = g_names.find(lower(t));
+    if (k == g_names.end() || k->second == self) return t;
+  }
+}
+
+// Discord has said who he is: his account, new or not, gets this PC's key. LV_OK or why not.
+int linked(Link& l, u64 discord, const std::string& user) {
+  Caller& caller = g_callers[l.from.sin_addr.s_addr];
+  const u64 now = now_ms();
+  caller.at = now;
+  const auto d = g_discord.find(discord);
+  Account* a = d != g_discord.end() ? d->second : nullptr;
+  if (!a)                                  // somebody from before Discord, with this key: he keeps his records
+    for (auto& [x, o] : g_accounts)
+      if (!o->discord && !std::memcmp(o->verifier, l.verifier.data(), 32) && (!a || o->day > a->day)) a = o.get();
+  if (a && g_banned.count(lower(a->name))) return LV_BANNED;       // (under the name he had: another one there does not help)
+  const std::string name = free_name(user, a);
+  if (g_banned.count(lower(name))) return LV_BANNED;
+  if (!a) {
+    if (g_opt.closed) return LV_CLOSED;
+    if (g_accounts.size() >= g_opt.accounts) return LV_FULL;
+    if (!caller.names.take(now, 5.0 / 3600, 5)) return LV_LATER;
+    auto n = std::make_unique<Account>();
+    a = n.get();
+    a->xuid = kXuidBase + g_next++;
+    random_bytes(a->verifier, 32);         // (nobody's: without Discord this name is nobody's to take)
+    g_accounts[a->xuid] = std::move(n);
+    log("%s is new, from Discord", name.c_str());
+  } else if (a->name != name) {
+    log("%s is called %s now", a->name.c_str(), name.c_str());
+    g_names.erase(lower(a->name));
+  }
+  a->name = name;
+  g_names[lower(name)] = a;
+  a->discord = discord;
+  g_discord[discord] = a;
+  a->day = today();
+  const Bytes who = who_is(l.verifier);
+  unlink(who);
+  while (a->keys.size() >= kKeys) unlink(who_is(Bytes(a->keys.front())));
+  a->keys.push_back(l.verifier);
+  g_keys[who] = {a, l.verifier};
+  g_dirty = true;
+  std::memset(l.is.name, 0, sizeof l.is.name);
+  std::memcpy(l.is.name, name.data(), name.size());
+  log("%s has linked a PC%s", name.c_str(), where(l.from).c_str());
+  return LV_OK;
+}
+
+void link(const sockaddr_in& from, const LvLink& q) {
+  const u64 now = now_ms(), slot = now / 30000;
+  const Bytes nonce(q.nonce, q.nonce + 16), who(q.who, q.who + 16);
+  LvLinked is{};
+  std::memcpy(is.nonce, q.nonce, 16);
+  const auto say_it = [&](int why) { is.why = u8(why); answer(from, LV_LINKED, &is, sizeof is); };
+  if (const auto i = g_links.find(nonce); i != g_links.end()) {    // he asks again
+    if (place(i->second.from) == place(from)) answer(from, LV_LINKED, &i->second.is, sizeof i->second.is);
+    return;
+  }
+  u8 cookie[16], older[16], proof[32];
+  cookie_for(from, q.nonce, slot, cookie);
+  cookie_for(from, q.nonce, slot - 1, older);
+  if (!lv_same(cookie, q.cookie, 16) && !lv_same(older, q.cookie, 16)) return;
+  if (q.version != LV_VERSION) return say_it(LV_OTHER_VERSION);
+  if (!g_opt.discord) return say_it(LV_NO_DISCORD);
+  if (q.what != LV_L_LINK) {               // who is this key? or: forget it
+    const auto k = g_keys.find(who);
+    if (k == g_keys.end()) return say_it(LV_NEEDS_DISCORD);
+    lv_prove(k->second.second.data(), q.nonce, q.cookie, 1, proof);
+    if (!lv_same(proof, q.proof, 32)) return say_it(LV_NEEDS_DISCORD);
+    if (q.what == LV_L_UNLINK) {
+      log("%s has unlinked a PC", k->second.first->name.c_str());
+      unlink(who);
+      return say_it(LV_NEEDS_DISCORD);
+    }
+    std::memcpy(is.name, k->second.first->name.c_str(), k->second.first->name.size());
+    return say_it(g_banned.count(lower(k->second.first->name)) ? LV_BANNED : LV_OK);
+  }
+  if (q.host[63] || q.code[159] || !q.code[0]) return;
+  if (!g_opt.address.empty() && std::find(g_opt.address.begin(), g_opt.address.end(), q.host) == g_opt.address.end()) return say_it(LV_WRONG_ADDRESS);
+  Caller& caller = g_callers[from.sin_addr.s_addr];
+  if (g_links.size() >= 500 || !caller.links.take(now, 20.0 / 600, 20)) return say_it(LV_LATER);
+  DiscordAsk ask;
+  char v[65];
+  lv_code_verifier(q.seed, q.verifier, g_id, q.host, v);
+  std::memcpy(ask.nonce, q.nonce, 16);
+  ask.code = q.code;
+  ask.verifier = v;
+  if (!discord_ask(ask)) return say_it(LV_LATER);
+  Link& l = g_links[nonce];
+  l.from = from;
+  l.verifier.assign(q.verifier, q.verifier + 32);
+  l.at = now;
+  is.why = LV_WAIT;
+  l.is = is;
+  answer(from, LV_LINKED, &l.is, sizeof l.is);
+}
+
+void link_answers() {
+  for (const DiscordIs& a : discord_answers()) {
+    const auto i = g_links.find(Bytes(a.nonce, a.nonce + 16));
+    if (i == g_links.end()) continue;
+    Link& l = i->second;
+    if (!a.id) log("a Discord sign-in%s failed: %s", where(l.from).c_str(), a.why.c_str());
+    l.is.why = u8(a.id ? linked(l, a.id, a.name) : LV_NO_DISCORD);
+    answer(l.from, LV_LINKED, &l.is, sizeof l.is);
+  }
 }
 
 // ---- What the players ask for --------------------------------------------------------------------------------
@@ -707,7 +888,7 @@ void packet(const sockaddr_in& from, const u8* data, int n) {
   LvHead h;
   if (magic != LV_MAGIC || n < int(sizeof h)) return;
   std::memcpy(&h, data, sizeof h);
-  if (h.kind == LV_HELLO || h.kind == LV_LOGIN) {
+  if (h.kind == LV_HELLO || h.kind == LV_LOGIN || h.kind == LV_LINK) {
     if (g_callers.size() >= kCallers && !g_callers.count(from.sin_addr.s_addr)) return;     // (made-up addresses: they are forgotten after a minute)
     Caller& c = g_callers[from.sin_addr.s_addr];
     c.at = now;
@@ -724,11 +905,16 @@ void packet(const sockaddr_in& from, const u8* data, int n) {
       }
       cookie_for(from, q.nonce, now / 30000, a.cookie);
       std::memcpy(a.server, g_id, 16);
+      a.discord = g_opt.discord;
       answer(from, LV_COOKIE, &a, sizeof a);
     } else if (h.kind == LV_LOGIN && n == int(sizeof h + sizeof(LvLogin))) {
       LvLogin l;
       std::memcpy(&l, data + sizeof h, sizeof l);
       login(from, l);
+    } else if (h.kind == LV_LINK && n == int(sizeof h + sizeof(LvLink))) {
+      LvLink l;
+      std::memcpy(&l, data + sizeof h, sizeof l);
+      link(from, l);
     }
     return;
   }
@@ -765,8 +951,10 @@ void tick() {
       if (client_of(i->second->a->xuid) == i->second.get()) drop(*i->second, "is gone");
       i = g_clients.erase(i);
     } else ++i;
+  if (g_opt.discord) link_answers();
   if (now - second < 1000) return;
   second = now;
+  for (auto i = g_links.begin(); i != g_links.end();) i = now - i->second.at > 120000 ? g_links.erase(i) : std::next(i);
   for (size_t i = 0; i < g_matches.size();) {
     Match& m = *g_matches[i];
     if (now - m.used < kMatchIdle) { ++i; continue; }
@@ -774,7 +962,7 @@ void tick() {
     for (auto p = g_places.begin(); p != g_places.end();) p = p->second.first == &m ? g_places.erase(p) : std::next(p);
     g_matches.erase(g_matches.begin() + i);
   }
-  for (auto i = g_callers.begin(); i != g_callers.end();) i = now - i->second.at > (i->second.names.have < 0 ? 60000u : 3600000u) ? g_callers.erase(i) : std::next(i);
+  for (auto i = g_callers.begin(); i != g_callers.end();) i = now - i->second.at > (i->second.names.have < 0 && i->second.links.have < 0 ? 60000u : 3600000u) ? g_callers.erase(i) : std::next(i);
   if (load_banned())
     for (auto& [id, c] : g_clients)
       if (!c->gone && g_banned.count(lower(c->a->name))) {
@@ -796,9 +984,12 @@ void usage() {
       "  --data <folder>    where the players' names, friends and records are kept (server_data)\n"
       "  --name <text>      what the server calls itself\n"
       "  --players <n>      at most so many at once (200)\n"
+      "  --address <name>   the address players enter, such as play.example.com; several with commas between.\n"
+      "                     With Discord, nobody can link an account through another address then\n"
       "  --closed           no new names: only players who were here before\n"
       "  --verbose          players' addresses in the log\n",
       LV_PORT);
+  std::printf("\nThe Discord sign-in is on when there is a discord.txt in the data folder (README.md).\n");
 }
 
 bool options(int argc, char** argv) {
@@ -807,11 +998,15 @@ bool options(int argc, char** argv) {
     const char* v = i + 1 < argc ? argv[i + 1] : nullptr;
     if (a == "--closed") { g_opt.closed = true; continue; }
     if (a == "--verbose") { g_opt.verbose = true; continue; }
-    if (!v || (a != "--port" && a != "--bind" && a != "--data" && a != "--name" && a != "--players")) return false;
+    if (!v || (a != "--port" && a != "--bind" && a != "--data" && a != "--name" && a != "--players" && a != "--address")) return false;
     ++i;
     if (a == "--port") g_opt.port = std::atoi(v);
     else if (a == "--bind") g_opt.bind = v;
     else if (a == "--data") g_opt.data = v;
+    else if (a == "--address") {
+      std::istringstream all(lower(v));
+      for (std::string one; std::getline(all, one, ',');) if (!one.empty()) g_opt.address.push_back(one);
+    }
     else if (a == "--name") g_opt.name = std::string(v).substr(0, 23);
     else g_opt.players = size_t(std::max(2, std::atoi(v)));
   }
@@ -868,6 +1063,12 @@ int main(int argc, char** argv) {
     return 1;
   }
   load_banned();
+  std::string secret;
+  if (!load_discord(secret)) {
+    std::printf("%s needs two lines: id <the application's number> and secret <its client secret>. Without the file the server works without Discord.\n", file("discord.txt").string().c_str());
+    return 1;
+  }
+  if (g_opt.discord && !discord_built()) { std::printf("This program was built without libcurl, so it cannot ask Discord.\n"); return 1; }
   g_socket = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
   sockaddr_in at{};
   at.sin_family = AF_INET;
@@ -891,6 +1092,11 @@ int main(int argc, char** argv) {
   std::signal(SIGTERM, [](int) { g_stop = 1; });
 #endif
   log("%s: UDP port %d, %zu known player%s%s", g_opt.name.c_str(), g_opt.port, g_accounts.size(), g_accounts.size() == 1 ? "" : "s", g_opt.closed ? ", no new ones" : "");
+  if (g_opt.discord) {
+    discord_start(g_opt.discord, secret);
+    log("players sign in with Discord (app %llu)", (unsigned long long)g_opt.discord);
+    if (g_opt.address.empty()) log("no --address given: say what players enter, and nobody can sign in here through a false server");
+  }
   if (g_opt.bind.empty()) own_addresses();
   std::fflush(stdout);
 
@@ -920,6 +1126,7 @@ int main(int argc, char** argv) {
   }
   for (auto& [id, c] : g_clients) if (!c->gone) lv_pipe_bye(&c->pipe, out, c.get());
   const bool saved = !g_dirty || save();
+  discord_stop();
   log("stopped%s", saved ? "" : "; the last changes are lost");
 #ifdef _WIN32
   g_done = 1;

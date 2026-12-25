@@ -13,10 +13,14 @@ allow that, the server passes its packets on (about 6 KB/s for each player). It 
 It prints the address that players in your own network enter. Ctrl+C stops it. If Windows asks, let it through the
 firewall. The players' names and records are in the folder `server_data`, made where you start it.
 
-Each player opens the launcher's ONLINE page, types a name and the server's address, presses KICKOFF and chooses XBOX LIVE in
-the main menu. The first time makes the account. There is no password: the PC keeps a secret in `nfl2k5_online.key`,
-next to the game. Whoever moves to another PC takes that file along; without it the name is lost to them. It is as good as a
-password, so nobody else should get it.
+Each player opens the launcher's ONLINE page, types the server's address, presses KICKOFF and chooses XBOX LIVE in the main menu.
+Who a player is, the server can find out in two ways:
+
+- **With Discord** (below): the player presses SIGN IN WITH DISCORD on the ONLINE page, once on each PC. Best for a server open to anybody.
+- **Without:** the player types a name, and the first one to use it has it. There is no password: the PC keeps a secret in
+  `nfl2k5_online.key`, next to the game. Without that file the name is lost to him. Fine among friends.
+
+In both cases the key file is as good as a password: nobody else should get it.
 
 | Option | |
 |---|---|
@@ -24,13 +28,46 @@ password, so nobody else should get it.
 | `--data <folder>` | where names, friends and records are kept |
 | `--name <text>` | what the server calls itself |
 | `--players <n>` | at most so many at once (200) |
-| `--closed` | no new names: only those who were here before |
+| `--address <name>` | what players enter as the server's address, such as `play.example.com`; several with commas between. For Discord |
+| `--closed` | no new players: only those who were here before |
 | `--bind <address>` | only this address of the PC |
 | `--verbose` | players' internet addresses in the log |
 
 To keep somebody out, write the name on a line of `banned.txt` in the data folder. It works at once, without a restart.
 
 Only friends: let everybody sign in once, then start the server with `--closed`.
+
+## The Discord sign-in
+
+Once, by whoever runs the server:
+
+1. Open <https://discord.com/developers/applications>, sign in, press **New Application** and give it a name (players see it when
+   they sign in).
+2. On its **OAuth2** page, under **Redirects**, add exactly `http://127.0.0.1:32101/discord` and save. (That is each player's own PC.
+   It is right, whatever the server's address is.)
+3. On the same page copy the **Client ID**, and make and copy the **Client Secret**.
+4. Make a text file `discord.txt` in the data folder (`server_data`):
+
+       id 123456789012345678
+       secret the-client-secret
+
+5. Start the server with the address that players enter: `fourthdown-server.exe --address play.example.com`. It then says "players
+   sign in with Discord". Your own PC at home has to enter that name too when it signs in; or add its address: `--address play.example.com,192.168.1.20`.
+
+The client secret is the server's password at Discord. Keep it out of messages, screenshots and repositories. If somebody has seen it, make a new
+one on the same page. No bot, no website, no certificate and no open web port are needed.
+
+What the players see: the button opens Discord in their browser, they agree, and the ONLINE page shows their Discord name. From then on
+the game signs in by itself. The server never sees a Discord password or e-mail address; it keeps the account's number, its
+user name and the keys of its PCs (five at most, the oldest goes first).
+
+- The name in the game is the Discord user name, cut to 15 letters, with "-" for "_" (the game's lettering has none). If two are the same then,
+  the second gets a number. A new user name is taken over at the next SIGN IN WITH DISCORD.
+- A new PC or a lost key: sign in again. Name, friends and records are still there.
+- SIGN OUT takes this PC's key off the account.
+- A ban covers the Discord account, with all its PCs and later names.
+- Players from before keep everything, if they sign in with Discord on the PC that has their key.
+- While Discord is down nobody can link a PC; those who are linked play as usual.
 
 ## Where to run it
 
@@ -47,9 +84,10 @@ address, if the router allows that. Otherwise the server sees only an inside add
 the match usually has to go through the server.
 
 **A small cloud server.** The cheapest size is enough. Open UDP port 32100 in its firewall. Best with a name of your own (such as
-`play.example.com`), so that a move changes nothing for the players.
+`play.example.com`), so that a move changes nothing for the players. If the name is with Cloudflare, set it to "DNS only": its
+proxy passes web pages on, not this.
 
-On Linux (needs cmake and a C++17 compiler; only the folders `server` and `src` are used):
+On Linux (needs cmake, a C++17 compiler and, for Discord, libcurl (`libcurl4-openssl-dev`); only the folders `server` and `src` are used):
 
     cmake -S server -B server/build && cmake --build server/build
     ./server/build/fourthdown-server --data /var/lib/fourthdown
@@ -61,7 +99,7 @@ As a service, `/etc/systemd/system/fourthdown.service`:
     After=network-online.target
 
     [Service]
-    ExecStart=/opt/fourthdown/fourthdown-server --data /var/lib/fourthdown
+    ExecStart=/opt/fourthdown/fourthdown-server --data /var/lib/fourthdown --address play.example.com
     DynamicUser=yes
     StateDirectory=fourthdown
     Restart=on-failure
@@ -87,7 +125,10 @@ start with a damaged one instead of writing over it.
 - Nobody can sign in under a taken name without its key. The key never leaves the player's PC; the server keeps
   only a number made from it, which is of no use on another server.
 - Every packet after the sign-in carries a seal (HMAC-SHA-256) and a running number. Forged and repeated ones do nothing.
-- The contents are not encrypted.
+- A code from Discord works once, and only for the key, the server and the address it was made for (PKCE). With `--address` a false server cannot
+  use one to get into somebody's account here.
+- The contents are not encrypted. Once, when a PC is linked or a name is new, that includes the number made from its key: somebody
+  who listens in on the way at that very moment could sign in as that player here. Better not from a public Wi-Fi.
 - Limits: questions before the sign-in, new names (5 an hour from one address), messages, match packets, friends and records.
 
 `python test_server.py <the program>` checks all of this from outside in about a minute, with a client written apart from the

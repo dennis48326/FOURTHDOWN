@@ -191,6 +191,10 @@ void sub_00499D20(void)                 /* task: how is it going */
     case LT_LOGON:
         /* A match goes on without the server. */
         r = ll_state() == LL_ON ? 0x1510F0u : ll_state() == LL_CALLING ? 0 : np_on() || s_np_live ? 0x1510F0u : LV_SAY_WRONG;
+        if (r == 0x1510F0u && ll_state() == LL_ON) {    /* our name is the one the server has */
+            ll_name(s_lv.name, sizeof s_lv.name);
+            for (int k = 0; k < 16; ++k) s_np_me.name[k] = (uint8_t)s_lv.name[k];
+        }
         break;
     case LT_USERS:                      /* "changing", then "changed" */
         r = t->left++ ? 0x1513F1u : 0x1513F0u;
@@ -276,7 +280,11 @@ void sub_00499D71(void)                 /* those signed in */
         for (i = 0; i < 4; ++i) {
             const uint64_t id = ll_xuid();
             const uint32_t from = s_lv_users + 0x70 * i;
-            if (MEM8(from + 0xC)) { MEM32(from) = (uint32_t)id; MEM32(from + 4) = (uint32_t)(id >> 32); }
+            if (MEM8(from + 0xC)) { 
+                MEM32(from) = (uint32_t)id;
+                MEM32(from + 4) = (uint32_t)(id >> 32);
+                if (!i) { memset((void *)XBOX_PTR(from + 0xC), 0, 16); memcpy((void *)XBOX_PTR(from + 0xC), s_lv.name, strlen(s_lv.name)); }
+            }
             MEM32(from + 0x6C) = 0;
             memcpy((void *)XBOX_PTR(at + 0x70 * i), (const void *)XBOX_PTR(from), 0x70);
         }

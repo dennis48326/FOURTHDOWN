@@ -73,7 +73,7 @@ static void failed(int why)
 }
 
 /* The player's secret: 32 random bytes in nfl2k5_online.key, next to the program. Who has it is this player. */
-static int read_secret(void)
+int ll_secret(uint8_t secret[32])
 {
     char path[MAX_PATH + 32], text[80] = "", *slash;
     const char *e = getenv("NFL_LIVE_KEY");
@@ -92,17 +92,17 @@ static int read_secret(void)
         for (i = 0; line && i < 32; ++i) {
             unsigned v;
             if (sscanf(text + 2 * i, "%2x", &v) != 1) break;
-            L.secret[i] = (uint8_t)v;
+            secret[i] = (uint8_t)v;
         }
         if (i == 32) return 1;
         fprintf(stderr, "[LIVE] %s is damaged\n", path);
         return 0;                       /* (not written over: it may be a player's only one) */
     }
     if (errno != ENOENT) return 0;
-    random_bytes(L.secret, 32);
+    random_bytes(secret, 32);
     f = fopen(path, "wx");
     if (!f) return 0;
-    for (i = 0; i < 32; ++i) fprintf(f, "%02x", L.secret[i]);
+    for (i = 0; i < 32; ++i) fprintf(f, "%02x", secret[i]);
     fprintf(f, "\nYour key for playing online: whoever has it is you on the server. Keep a copy, give it to nobody.\n");
     return !fclose(f);
 }
@@ -130,6 +130,7 @@ static void take_first(const uint8_t *b, int bytes)
         memcpy(&c, body, sizeof c);
         memcpy(L.login.cookie, c.cookie, 16);
         lv_verifier(L.secret, c.server, L.verifier);
+        lv_who(L.verifier, L.login.who);
         L.step = 1;
         L.said = 0;
     } else if (h.kind == LV_REFUSED && n == sizeof(LvRefused)) {
@@ -151,6 +152,8 @@ static void take_first(const uint8_t *b, int bytes)
         L.xuid = w.xuid;
         memcpy(L.server, w.server, sizeof L.server);
         L.server[sizeof L.server - 1] = 0;
+        w.name[sizeof w.name - 1] = 0;
+        if (w.name[0]) memcpy(L.name, w.name, sizeof L.name);
         L.pipe.owe = 1;
         L.state = LL_ON;
         L.why = LV_OK;
@@ -203,12 +206,12 @@ static void pump(void)
     }
 }
 
-static int find(void)
+int ll_find(const char *server, struct sockaddr_in *at)
 {
     char name[256], number[16];
     struct addrinfo hint, *r = NULL;
     char *colon;
-    snprintf(name, sizeof name, "%s", L.address);
+    snprintf(name, sizeof name, "%s", server);
     snprintf(number, sizeof number, "%d", LV_PORT);
     colon = strrchr(name, ':');
     if (colon) { *colon = 0; snprintf(number, sizeof number, "%s", colon + 1); }
@@ -216,7 +219,7 @@ static int find(void)
     hint.ai_family = AF_INET;
     hint.ai_socktype = SOCK_DGRAM;
     if (!name[0] || atoi(number) < 1 || atoi(number) > 65535 || getaddrinfo(name, number, &hint, &r) || !r) return 0;
-    memcpy(&L.to, r->ai_addr, sizeof L.to);
+    memcpy(at, r->ai_addr, sizeof *at);
     freeaddrinfo(r);
     return 1;
 }
@@ -228,8 +231,8 @@ static DWORD WINAPI link_thread(LPVOID unused)
     (void)unused;
     L.play(play);                       /* (nobody else looks at these until the state says so) */
     memcpy(L.login.play, play, sizeof play);
-    if (!read_secret()) why = LV_NO_ACCOUNT;
-    else if (!find()) why = LV_NO_ADDRESS;
+    if (!ll_secret(L.secret)) why = LV_NO_ACCOUNT;
+    else if (!ll_find(L.address, &L.to)) why = LV_NO_ADDRESS;
     LOCKED(L.since = GetTickCount64(); if (why) failed(why));
     while (!s_stop && !why) {
         WSAPOLLFD p;
@@ -305,6 +308,7 @@ uint32_t ll_id(void) { return L.pipe.id; }
 uint64_t ll_xuid(void) { return L.xuid; }
 int ll_ping(void) { return L.pipe.ping; }
 void ll_server(char *name, int room) { LOCKED(snprintf(name, room, "%s", L.server)); }
+void ll_name(char *name, int room) { LOCKED(snprintf(name, room, "%s", L.name)); }
 int ll_place(LvPlace *at)
 {
     at->ip = L.to.sin_addr.s_addr;
@@ -333,9 +337,10 @@ int ll_recv(int *kind, void *body, int room)
     return n;
 }
 
-void ll_explain(char *text, int room)
+void ll_explain(char *text, int room) { ll_explain_why(L.why, text, room); }
+void ll_explain_why(int why, char *text, int room)
 {
-    switch (L.why) {
+    switch (why) {
     case LV_NO_ANSWER: snprintf(text, room, "The server does not answer. Check its address on the launcher's ONLINE page, and that it is running."); break;
     case LV_NO_ADDRESS: snprintf(text, room, "The server's address was not found: %s", L.address); break;
     case LV_OTHER_VERSION: snprintf(text, room, "The server is of another version than this port."); break;
@@ -347,6 +352,7 @@ void ll_explain(char *text, int room)
     case LV_BANNED: snprintf(text, room, "The name %s may not play on this server.", L.name); break;
     case LV_ELSEWHERE: snprintf(text, room, "%s has signed in on another PC.", L.name); break;
     case LV_LATER: snprintf(text, room, "The server takes no more new names from here for now. Try again later."); break;
+    case LV_NEEDS_DISCORD: snprintf(text, room, "This server needs your Discord sign-in, once. Press Escape for the launcher and use the Discord button on its ONLINE page."); break;
     case LV_LOST: snprintf(text, room, "The connection to the server was lost."); break;
     default: text[0] = 0;
     }

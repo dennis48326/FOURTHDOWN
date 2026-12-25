@@ -5,13 +5,14 @@
 
 Starts the program on 127.0.0.1 with an empty data folder and stops it again. About a minute. Needs Python 3.8, nothing else.
 """
-import hashlib, hmac, os, random, shutil, socket, struct, subprocess, sys, tempfile, time
+import base64, hashlib, hmac, http.server, json, os, random, shutil, socket, struct, subprocess, sys, tempfile, threading, time, urllib.parse
 
 MAGIC, MEET = 0x3156444C, 0x4D56444C
-HELLO, COOKIE, LOGIN, REFUSED, WELCOME, ACK, BYE = range(1, 8)
+HELLO, COOKIE, LOGIN, REFUSED, WELCOME, ACK, BYE, LINK, LINKED = range(1, 10)
 (SESSION, SESSION_END, SEARCH, PRESENCE, FRIEND, INVITE, TELL, MATCH, STATS_PUT, STATS_GET) = range(32, 42)
 (SESSION_IS, FOUND, FOUND_END, FRIEND_IS, TOLD, MATCH_KEY, STATS_ARE, KICK) = range(64, 72)
-OTHER_VERSION, NAME_TAKEN, BAD_NAME, NO_ACCOUNT, CLOSED, FULL, BANNED, ELSEWHERE, LOST, LATER = range(3, 13)
+OTHER_VERSION, NAME_TAKEN, BAD_NAME, NO_ACCOUNT, CLOSED, FULL, BANNED, ELSEWHERE, LOST, LATER, NEEDS_DISCORD, WAIT, NO_DISCORD, WRONG_ADDRESS = range(3, 17)
+LV_OK = 0
 HEAD = struct.Struct('<IIIIIB')
 PORT = 32177
 
@@ -56,7 +57,7 @@ class Player:
                     return p[20], p[21:], p
         return None, None, None
 
-    def login(self, version=1):
+    def login(self, version=2):
         nonce = os.urandom(16)
         kind, b, _ = self.ask(HELLO, struct.pack('<I16s44x', version, nonce), (COOKIE, REFUSED))
         if kind == REFUSED:
@@ -70,19 +71,41 @@ class Player:
         proof = mac(verifier, b'P', nonce, cookie)
         key = mac(verifier, b'K', nonce, cookie)
         for new in (0, 1):
-            body = struct.pack('<I16s16s16s3I32sB32s', version, nonce, cookie, self.name.encode(), *self.play, proof, new, verifier if new else b'')
+            body = struct.pack('<I16s16s16s3I32sB32s16s', version, nonce, cookie, self.name.encode(), *self.play, proof, new, verifier if new else b'', mac(verifier, b'who')[:16])
             kind, b, p = self.ask(LOGIN, body, (REFUSED, WELCOME))
             if kind == WELCOME:
                 assert hmac.compare_digest(mac(key, b'\1', p[:-8])[:8], p[-8:]), 'the welcome is not genuine'
                 assert b[:16] == nonce
                 self.key = key
                 self.id, self.xuid, self.online = struct.unpack_from('<IQH', b, 16)
+                self.called = b[54:70].rstrip(b'\0').decode()
                 self.why = None
                 return True
             self.why = b[16] if b else -1
             if self.why != NO_ACCOUNT:
                 return False
         return False
+
+    def link(self, what=1, code=lambda challenge: '', host='play.example.com', said=None, verifier=None, proof=None):
+        """what 0: who am I? 1: the code from Discord's page (code(challenge) gets one), 2: forget this PC. (why, name)"""
+        nonce, seed = os.urandom(16), os.urandom(32)
+        _, b, _ = self.ask(HELLO, struct.pack('<I16s44x', 2, nonce), (COOKIE,))
+        cookie, server = b[:16], b[16:32]
+        self.app = struct.unpack_from('<Q', b, 32)[0]
+        v = mac(self.secret, server)
+        c = code(base64.urlsafe_b64encode(hashlib.sha256(mac(seed, v, server, host.encode().ljust(64, b'\0')).hex().encode()).digest()).rstrip(b'=').decode()) if what == 1 else ''
+        self.last = struct.pack('<I16s16sB16s32s32s32s64s160s', 2, nonce, cookie, what, mac(v, b'who')[:16], proof or mac(v, b'P', nonce, cookie),
+                                (verifier or v) if what == 1 else b'', seed if what == 1 else b'', (said or host).encode(), c.encode())
+        end = time.time() + 12
+        while time.time() < end:
+            _, b, _ = self.ask(LINK, self.last, (LINKED,))
+            if b is None:
+                return None, ''
+            assert b[:16] == nonce
+            if b[16] != WAIT:
+                return b[16], b[17:33].rstrip(b'\0').decode()
+            time.sleep(0.1)
+        return WAIT, ''
 
     def send(self, kind, seq, body=b'', key=None):
         self.count += 1
@@ -172,6 +195,52 @@ class Player:
         return out
 
 
+class Discord(http.server.BaseHTTPRequestHandler):
+    """A stand-in for Discord: a code works once, for the app's secret, and for the PKCE secret it was made for."""
+    codes, tokens, asked, slow = {}, {}, [], 0
+
+    def log_message(self, *a):
+        pass
+
+    @classmethod
+    def code(cls, id, name):
+        def make(challenge):
+            c = os.urandom(12).hex()
+            cls.codes[c] = (challenge, id, name)
+            return c
+        return make
+
+    def answer(self, status, body):
+        b = json.dumps(body).encode()
+        self.send_response(status)
+        self.send_header('Content-Length', str(len(b)))
+        self.end_headers()
+        self.wfile.write(b)
+
+    def do_POST(self):
+        f = dict(urllib.parse.parse_qsl(self.rfile.read(int(self.headers['Content-Length'])).decode()))
+        Discord.asked.append((self.path, f, self.headers['User-Agent']))
+        time.sleep(Discord.slow)
+        if f.get('client_id') != '1234567890123456789' or f.get('client_secret') != 's3cr+t/&=':
+            return self.answer(401, {'error': 'invalid_client'})
+        if self.path.endswith('/revoke'):
+            Discord.tokens.pop(f['token'], None)
+            return self.answer(200, {})
+        challenge, id, name = Discord.codes.pop(f.get('code'), (None, 0, ''))
+        ok = challenge and challenge == base64.urlsafe_b64encode(hashlib.sha256(f.get('code_verifier', '').encode()).digest()).rstrip(b'=').decode()
+        if not ok or f.get('redirect_uri') != 'http://127.0.0.1:32101/discord' or f.get('grant_type') != 'authorization_code':
+            return self.answer(400, {'error': 'invalid_grant'})
+        token = os.urandom(8).hex()
+        Discord.tokens[token] = (id, name)
+        self.answer(200, {'token_type': 'Bearer', 'access_token': token, 'expires_in': 604800, 'scope': 'identify'})
+
+    def do_GET(self):
+        t = Discord.tokens.get(self.headers.get('Authorization', '')[7:])
+        if not t:
+            return self.answer(401, {'message': '401: Unauthorized'})
+        self.answer(200, {'collectibles': {'id': '666', 'username': 'wrong'}, 'id': str(t[0]), 'username': t[1], 'global_name': 'Ann\u00e9 "x" {', 'avatar': None, 'flags': 0})
+
+
 failed = 0
 
 
@@ -203,6 +272,7 @@ def main():
         if server.poll() is None:
             stop(server)
     limits(program)
+    discord(program)
     shutil.rmtree(data, ignore_errors=True)
     print('%d failed' % failed if failed else 'everything passed')
     return failed != 0
@@ -417,6 +487,112 @@ def limits(program):
         check('nobody was lost', all(p.alive() for p in players[:20]))
     finally:
         stop(server)
+        shutil.rmtree(data, ignore_errors=True)
+
+
+def discord(program):
+    fake = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Discord)
+    threading.Thread(target=fake.serve_forever, daemon=True).start()
+    os.environ['FOURTHDOWN_DISCORD_TEST'] = 'http://127.0.0.1:%d' % fake.server_port
+    data = tempfile.mkdtemp(prefix='fourthdown-test-')
+    sid, old = os.urandom(16), os.urandom(32)
+    with open(os.path.join(data, 'accounts.txt'), 'w', newline='\n') as f:       # Veteran is from before Discord
+        f.write('fourthdown-server 1\nid %s\nnext 2\nplayer %d %s 20000 Veteran\nstat %d 1 2 1 5\nend\n' % (sid.hex(), 0x0009000000000001, mac(old, sid).hex(), 0x0009000000000001))
+    with open(os.path.join(data, 'discord.txt'), 'w') as f:
+        f.write('id 1234567890123456789\n')
+    half = start(program, data)
+    check('a discord.txt without a secret is told', half.wait(5) == 1)
+    with open(os.path.join(data, 'discord.txt'), 'w', encoding='utf-8') as f:
+        f.write('\ufeffid = 1234567890123456789\nsecret = s3cr+t/&=\n')
+    server = start(program, data, '--address', 'Play.Example.com,other.example.com')
+    try:
+        ann = Player('Whatever')
+        check('Discord: a PC that is not linked is sent there', not ann.login() and ann.why == NEEDS_DISCORD, ann.why)
+        check('who am I: nobody yet', ann.link(0) == (NEEDS_DISCORD, '') and ann.app == 1234567890123456789, ann.app)
+        r = ann.link(1, Discord.code(77, 'ann_the.first'))
+        check('linked, with the name from Discord', r == (LV_OK, 'ann-the.first'), r)
+        check('Discord is asked in the form it wants', Discord.asked[0][2].startswith('DiscordBot (https://') and Discord.asked[-1][0].endswith('/revoke') and not Discord.tokens)
+        check('she signs in, whatever name she types', ann.login() and ann.called == 'ann-the.first', ann.why)
+        check('who am I', ann.link(0) == (LV_OK, 'ann-the.first'))
+        n = len(Discord.asked)
+        ann.plain(LINK, ann.last)
+        other = Player('x')
+        other.plain(LINK, ann.last)
+        check('a question that somebody else repeats', other.raw(0.5) is None)
+        r = other.link(0, proof=os.urandom(32))
+        check('nobody learns who another key is', r[0] == NEEDS_DISCORD)
+
+        # codes that are not for this
+        thief = Player('thief')
+        kept = []
+        def spy(challenge):
+            kept.append(Discord.code(77, 'ann_the.first')(challenge))
+            return 'nothing'
+        r = thief.link(1, spy)
+        check('a code that Discord does not know', r[0] == NO_DISCORD, r)
+        r = thief.link(1, lambda c: kept[0])
+        check('a code made for another try', r[0] == NO_DISCORD, r)
+        r = thief.link(1, Discord.code(77, 'ann_the.first'), host='evil.example.com', said='play.example.com')
+        check('a code from a false server that passes it on', r[0] == NO_DISCORD, r)
+        r = thief.link(1, Discord.code(77, 'ann_the.first'), host='evil.example.com')
+        check('or gives its own address', r[0] == WRONG_ADDRESS, r)
+        r = thief.link(1, Discord.code(77, 'ann_the.first'), verifier=os.urandom(32))
+        check('a code with another key put in', r[0] == NO_DISCORD, r)
+        check('the thief has got nothing', not thief.login() and thief.why == NEEDS_DISCORD and ann.alive())
+
+        # names
+        ben = Player('ben')
+        check('a long name is cut', ben.link(1, Discord.code(78, 'a_very_long_name_indeed'))[1] == 'a-very-long-nam')
+        r = Player('c').link(1, Discord.code(79, 'a_very_long_name_too'))
+        check('and a second one like it gets a number', r == (LV_OK, 'a-very-long-na2'), r)
+        r = Player('d').link(1, Discord.code(80, '\u65e5\u672c'))
+        check('letters the game does not have', r == (LV_OK, 'player'), r)
+        r = Player('Veteran', secret=old).link(1, Discord.code(81, 'vet'))
+        vet = Player('', secret=old)
+        check('a player from before Discord keeps his account', r == (LV_OK, 'vet') and vet.login() and vet.xuid == 0x0009000000000001, r)
+        vet.say(STATS_GET, struct.pack('<IQ', 5, vet.xuid) + struct.pack('<IHBQ', 1, 2, 0, 0))
+        check('and his records', vet.wait(STATS_ARE) == struct.pack('<IIHBQ', 5, 1, 2, 1, 5))
+
+        # a second PC, a lost key, another name on Discord
+        ann2 = Player('')
+        Discord.slow = 1.5
+        t = time.time()
+        r = ann2.link(1, Discord.code(77, 'Ann.new'))
+        check('a second PC, and a new name on Discord; meanwhile the others play on', r == (LV_OK, 'Ann.new') and ann.alive(), r)
+        Discord.slow = 0
+        check('it is the same player', ann2.login() and ann2.xuid == ann.xuid and ann2.called == 'Ann.new')
+        check('a PC is unlinked', ann2.link(2)[0] == NEEDS_DISCORD and not Player('', secret=ann2.secret).login())
+        check('the other one is not', Player('', secret=ann.secret).login())
+        with open(os.path.join(data, 'banned.txt'), 'w') as f:
+            f.write('ann.new\n')
+        time.sleep(1.5)
+        r = Player('').link(1, Discord.code(77, 'innocent'))
+        check('banned: no new PC and no new name helps', r[0] == BANNED, r)
+        check('and the old PC neither', not Player('', secret=ann.secret).login())
+        os.remove(os.path.join(data, 'banned.txt'))
+        time.sleep(5.5)
+        stop(server)
+        server = start(program, data, '--closed')
+        ann3 = Player('', secret=ann.secret)
+        check('after a restart she is known', ann3.login() and ann3.xuid == ann.xuid and ann3.called == 'Ann.new', ann3.why)
+        r = Player('').link(1, Discord.code(99, 'late'))
+        check('--closed: nobody new from Discord', r[0] == CLOSED, r)
+        fake.shutdown()
+        fake.server_close()
+        r = ann3.link(1, lambda c: 'code')
+        check('Discord does not answer', r[0] == NO_DISCORD, r)
+        r = [ann3.alive() and ann3.link(1, lambda c: 'code')[0] for _ in range(20)]
+        check('not too many tries from one address', LATER in r, r)
+        junk = random.Random(6)
+        for i in range(300):
+            ann3.plain(LINK, junk.randbytes(373 if i % 2 else junk.choice([0, 1, 200, 372, 374, 900])))
+        check('rubbish instead of a sign-in', server.poll() is None and ann3.alive())
+        log = open(os.path.join(data, 'log.txt')).read()
+        check('no secret in the log', 's3cr' not in log and '77' not in log.replace('1234567890123456789', '').split('players sign in')[1].split('\n')[0])
+    finally:
+        if server.poll() is None:
+            stop(server)
+        del os.environ['FOURTHDOWN_DISCORD_TEST']
         shutil.rmtree(data, ignore_errors=True)
 
 

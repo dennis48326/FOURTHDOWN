@@ -10,6 +10,7 @@ extern "C" {
 #include "keyboard.h"
 }
 #include "net_link.h"
+#include "live_discord.h"
 
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_dialog.h>
@@ -842,6 +843,7 @@ extern "C" int nfl_launcher_run(NflSettings* s) {
   ImGui_ImplDX11_Shutdown();
   ImGui_ImplSDL3_Shutdown();
   ImGui::DestroyContext();
+  ld_stop();
   if (l.kickoff) {
     nfl_settings_save(s);
     std::fprintf(stderr, "[launcher] kickoff: %s, aspect %d, %s %dx%d, resolution %d, msaa %d, aniso %d, audio %d\n",

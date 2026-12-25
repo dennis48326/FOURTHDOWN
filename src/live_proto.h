@@ -4,6 +4,10 @@
  * Signing in:  HELLO -> COOKIE -> LOGIN -> WELCOME (or REFUSED). The player's secret never leaves the PC. The server
  * gets a number made from it and the server's own (the verifier) once, when the name is new, and afterwards only proofs
  * that the player still has it. From then on every packet carries a number that only the two of them can make (mac).
+ * With Discord:  the server knows a player by his key alone (who); LV_LINK ties a key to somebody's Discord account. The
+ *              launcher gets a one-time code from Discord through the browser, the server changes it for the player's
+ *              number and name (server/discord.cpp). The code is worthless without the app's secret, which only the
+ *              server has, and it is bound (PKCE, lv_code_verifier) to this key, this server and the address typed in.
  * After that:  messages with a number each (seq), sent again until the other side has them, in order (LvPipe).
  * A match:     both ask for its key (LV_MATCH); their match sockets show it to the server (LvMeet), which tells each
  *              where the other is (LvMet). They try to reach each other directly; if that does not work, the server
@@ -16,8 +20,10 @@
 extern "C" {
 #endif
 
-#define LV_VERSION 1u                   /* one more when the two programs no longer understand each other */
+#define LV_VERSION 2u                   /* one more when the two programs no longer understand each other */
 #define LV_PORT 32100
+#define LV_DISCORD_PORT 32101           /* TCP on the player's own PC only, while he signs in: Discord sends his browser there */
+#define LV_DISCORD_BACK "http://127.0.0.1:32101/discord"        /* registered with Discord, letter by letter */
 #define LV_MAGIC 0x3156444Cu            /* "LDV1" */
 #define LV_MEET_MAGIC 0x4D56444Cu       /* "LDVM" */
 #define LV_BODY 1152
@@ -26,7 +32,7 @@ extern "C" {
 
 enum {
     /* before the sign-in (no mac, except WELCOME), and those without a number */
-    LV_HELLO = 1, LV_COOKIE, LV_LOGIN, LV_REFUSED, LV_WELCOME, LV_ACK, LV_BYE,
+    LV_HELLO = 1, LV_COOKIE, LV_LOGIN, LV_REFUSED, LV_WELCOME, LV_ACK, LV_BYE, LV_LINK, LV_LINKED,
     /* game -> server */
     LV_SESSION = 32,                    /* LvSessionPut: open or change ours */
     LV_SESSION_END,                     /* u64 id */
@@ -51,7 +57,8 @@ enum {
 
 /* why not */
 enum { LV_OK, LV_NO_ANSWER, LV_NO_ADDRESS, LV_OTHER_VERSION, LV_NAME_TAKEN, LV_BAD_NAME, LV_NO_ACCOUNT, LV_CLOSED, LV_FULL, LV_BANNED,
-       LV_ELSEWHERE, LV_LOST, LV_LATER };
+       LV_ELSEWHERE, LV_LOST, LV_LATER,
+       LV_NEEDS_DISCORD, LV_WAIT, LV_NO_DISCORD, LV_WRONG_ADDRESS };
 
 /* a friend's state, the game's own bits */
 enum { LV_IS_ONLINE = 1, LV_IS_PLAYING = 2, LV_IS_VOICE = 8, LV_IS_JOINABLE = 0x10,
@@ -64,7 +71,7 @@ enum { LV_I_SEND, LV_I_REVOKE, LV_I_YES, LV_I_NO };
 #pragma pack(push, 1)
 typedef struct { uint32_t magic, id, count, seq, ack; uint8_t kind; } LvHead;          /* then the body, then the mac */
 typedef struct { uint32_t version; uint8_t nonce[16]; uint8_t pad[44]; } LvHello;       /* (not shorter than its answer) */
-typedef struct { uint8_t cookie[16], server[16]; } LvCookie;
+typedef struct { uint8_t cookie[16], server[16]; uint64_t discord; } LvCookie;           /* discord: the app's number, 0 = names and keys only */
 typedef struct {
     uint32_t version;
     uint8_t nonce[16], cookie[16];
@@ -72,9 +79,19 @@ typedef struct {
     uint32_t play[3];                   /* what two games need to have in common: this port's version, the game, its data */
     uint8_t proof[32];
     uint8_t is_new, verifier[32];       /* only when the server has said LV_NO_ACCOUNT */
+    uint8_t who[16];                    /* which key it is (lv_who) */
 } LvLogin;
+enum { LV_L_ASK, LV_L_LINK, LV_L_UNLINK };
+typedef struct {
+    uint32_t version;
+    uint8_t nonce[16], cookie[16], what;
+    uint8_t who[16], proof[32];
+    uint8_t verifier[32], seed[32];     /* only with LV_L_LINK, as the rest */
+    char host[64], code[160];
+} LvLink;
+typedef struct { uint8_t nonce[16], why; char name[16]; } LvLinked;
 typedef struct { uint8_t nonce[16], why; } LvRefused;
-typedef struct { uint8_t nonce[16]; uint32_t id; uint64_t xuid; uint16_t players; char server[24]; } LvWelcome;
+typedef struct { uint8_t nonce[16]; uint32_t id; uint64_t xuid; uint16_t players; char server[24], name[16]; } LvWelcome;
 
 typedef struct { uint64_t id; uint8_t open[4]; uint8_t attrs; } LvSessionPut;          /* open: public filled, public open, private
                                                                                          * filled, private open; then its attributes: */
@@ -102,6 +119,11 @@ int lv_same(const void *a, const void *b, size_t bytes);                        
 void lv_verifier(const uint8_t secret[32], const uint8_t server[16], uint8_t out[32]);
 /* proof: that we have the verifier; otherwise the key of the packets. */
 void lv_prove(const uint8_t verifier[32], const uint8_t nonce[16], const uint8_t cookie[16], int proof, uint8_t out[32]);
+
+/* A number for a key that gives nothing away about it. */
+void lv_who(const uint8_t verifier[32], uint8_t out[16]);
+/* The secret that Discord's code is made for (64 letters and a 0). */
+void lv_code_verifier(const uint8_t seed[32], const uint8_t verifier[32], const uint8_t server[16], const char host[64], char out[65]);
 
 /* ---- messages that arrive ---- */
 typedef struct { uint64_t sent_at; uint16_t bytes; uint8_t kind, times, body[LV_BODY]; } LvItem;

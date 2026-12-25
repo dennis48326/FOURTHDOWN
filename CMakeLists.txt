@@ -58,6 +58,7 @@ set(GAME_SOURCES
     src/gfx_d3d11.c      # Direct3D 11 back end for the NV2A executor
     src/input_sdl.c      # SDL3 gamepads (replaces the toolkit's XInput backend)
     src/net_link.c       # the connection between two copies of the game
+    src/live_discord.c   # the launcher's Discord sign-in
     src/live_link.c      # the connection to the server that takes Xbox Live's place
     src/live_proto.c     # what the two say to each other
     src/net_overlay.cpp  # its messages over the picture

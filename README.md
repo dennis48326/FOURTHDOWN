@@ -395,7 +395,7 @@ Launcher page ONLINE: two PCs on one network play a match, without Xbox Live or 
 ## Our own server instead of Xbox Live (2026-12-24)
 
 `fourthdown-server` (built with the game, or alone and for Linux from `server/`; its guide is `server/README.md`) answers what the
-game asked Xbox Live. Launcher page ONLINE: a name and the server's address, KICKOFF, then XBOX LIVE in the main menu. The menus are the
+game asked Xbox Live. Launcher page ONLINE: the server's address, a name or SIGN IN WITH DISCORD (what the server wants), KICKOFF, then XBOX LIVE in the main menu. The menus are the
 game's own, unchanged. HOST and JOIN above work without a server as before.
 
 - Works: sign-in, Quick Match, OptiMatch, Create Match, the challenge, friends, invitations, the player's card, records of ranked
@@ -403,6 +403,9 @@ game's own, unchanged. HOST and JOIN above work without a server as before.
 - Empty or refused, in the game's words: leaderboards, messages, news, downloads, leagues, guests, voice.
 - `src/live_proto.h/.c`: the messages, their seals (HMAC-SHA-256), sending again what was lost. The game and the server share it.
 - `src/live_link.h/.c`: the game's connection to the server, a thread of its own. The player's key: `nfl2k5_online.key`.
+- `src/live_discord.h/.c`: the launcher's Discord sign-in: opens the browser, waits for it on 127.0.0.1:32101 and hands the one-time code to
+  the server, which asks Discord (`server/discord.cpp`). Tests: `NFL_DISCORD_TEST=http://127.0.0.1:<port>` (`FOURTHDOWN_DISCORD_TEST`
+  for the server) a stand-in, `NFL_DISCORD_BROWSER=<file>` the page's address into a file.
 - `src/live.inc`: the game's Xbox Live library functions (0x499xxx to 0x4A6xxx), answered from that. `src/live_none.inc`: those that
   only fail. A challenge accepted leads to `nl_open_met` (`net_link.c`): both PCs learn from the server where the other one is and
   try each other's addresses; after a while without an answer the match goes through the server. From there on it is the same match as

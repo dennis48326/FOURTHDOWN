@@ -107,6 +107,26 @@ void lv_prove(const uint8_t verifier[32], const uint8_t nonce[16], const uint8_t
     lv_hmac(verifier, 32, b, sizeof b, out);
 }
 
+void lv_who(const uint8_t verifier[32], uint8_t out[16])
+{
+    uint8_t h[32];
+    lv_hmac(verifier, 32, "who", 3, h);
+    memcpy(out, h, 16);
+}
+
+void lv_code_verifier(const uint8_t seed[32], const uint8_t verifier[32], const uint8_t server[16], const char host[64], char out[65])
+{
+    static const char d[] = "0123456789abcdef";
+    uint8_t b[112], h[32];
+    int i;
+    memcpy(b, verifier, 32);
+    memcpy(b + 32, server, 16);
+    memcpy(b + 48, host, 64);
+    lv_hmac(seed, 32, b, sizeof b, h);
+    for (i = 0; i < 32; ++i) { out[2 * i] = d[h[i] >> 4]; out[2 * i + 1] = d[h[i] & 15]; }
+    out[64] = 0;
+}
+
 /* ---- the messages ---- */
 
 /* `from_server` is part of it, so that a packet cannot be sent back to where it came from. */

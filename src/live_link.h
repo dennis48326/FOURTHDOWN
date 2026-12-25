@@ -16,6 +16,11 @@ typedef enum { LL_OFF, LL_CALLING, LL_ON, LL_FAILED } LlState;
 int ll_open(const char *server, const char *name, void (*play)(uint32_t play[3]));
 void ll_close(void);                                    /* signs out */
 LlState ll_state(void);
+int ll_secret(uint8_t secret[32]);                       /* the player's, from the file; made when there is none. 0 = no */
+struct sockaddr_in;
+int ll_find(const char *server, struct sockaddr_in *at); /* "address[:port]" */
+void ll_name(char *name, int room);                     /* what the server calls us (with Discord: the name there) */
+void ll_explain_why(int why, char *text, int room);
 int ll_why(void);                                       /* LL_FAILED: LV_NO_ANSWER ... */
 void ll_explain(char *text, int room);                  /* the same in words */
 uint32_t ll_id(void);                                   /* ours for this sign-in, */
