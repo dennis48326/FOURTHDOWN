@@ -31,6 +31,11 @@ extern "C" {
 #define LV_NEWS_ROOM 2400               /* letters: what the game's page has room for */
 #define LV_NEWS_PART 1100
 #define LV_MAC 8
+#define LV_ROWS 25                      /* a page of a leaderboard */
+#define LV_ROW_VALUES 32
+#define LV_STAT_RATING 0xFFFE           /* what a leaderboard is sorted by, and the place in it: numbers of Xbox Live's own */
+#define LV_STAT_RANK 0xFFFF
+#define LV_FIRST_RATING 32000           /* what the game takes for somebody without one */
 
 enum {
     /* before the sign-in (no mac, except WELCOME), and those without a number */
@@ -46,6 +51,8 @@ enum {
     LV_MATCH,                           /* u32 with whom */
     LV_STATS_PUT,                       /* LvStat ... */
     LV_STATS_GET,                       /* u32 req, u64 whose; then LvStat ... (type and value unused) */
+    LV_BOARD_GET,                       /* LvBoardGet, then u16 which values ... */
+    LV_RATE,                            /* LvRate: how a ranked match went, for the rating */
     /* server -> game */
     LV_SESSION_IS = 64,                 /* LvSessionIs */
     LV_FOUND,                           /* LvFound, then its attributes */
@@ -55,7 +62,8 @@ enum {
     LV_MATCH_KEY,                       /* LvMatchKey */
     LV_STATS_ARE,                       /* u32 req; then LvStat ... */
     LV_KICK,                            /* u8 why (below) */
-    LV_NEWS                             /* u8 part (0 ...), u8 parts; then some of the text, a byte a letter, lines end with \n */
+    LV_NEWS,                            /* u8 part (0 ...), u8 parts; then some of the text, a byte a letter, lines end with \n */
+    LV_BOARD_IS                         /* LvBoardIs, then its rows: LvBoardRow, then LvBoardValue for each asked for */
 };
 
 /* why not */
@@ -109,6 +117,11 @@ typedef struct { uint8_t what; uint64_t xuid, session; } LvInviteDo;            
 typedef struct { uint64_t xuid; char name[16]; uint8_t gone; uint32_t state; uint64_t session; uint8_t bytes, data[32]; } LvFriendIs;
 typedef struct { uint32_t with; uint8_t key[16]; } LvMatchKey;
 typedef struct { uint32_t board; uint16_t id; uint8_t type; uint64_t value; } LvStat;
+typedef struct { uint32_t req, board, from; uint8_t rows, values; } LvBoardGet;         /* from: 1 = the best */
+typedef struct { uint32_t req, all; uint8_t rows, first, count; } LvBoardIs;             /* all: players in it; rows: of this page; first, count: in here */
+typedef struct { uint64_t xuid; char name[16]; } LvBoardRow;
+typedef struct { uint8_t type; uint64_t value; } LvBoardValue;                           /* type 0 = none */
+typedef struct { uint64_t with; double won, weight; } LvRate;                           /* won: 1 or 0; weight: 0 to 1 */
 
 typedef struct { uint32_t ip; uint16_t port; } LvPlace;                                 /* as in a sockaddr_in */
 typedef struct { uint32_t magic; uint8_t key[16], side, places; LvPlace own[3]; } LvMeet;  /* its addresses on its own network */

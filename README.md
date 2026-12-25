@@ -413,8 +413,8 @@ game's own, unchanged. HOST and JOIN above work without a server as before. The 
 `majesticjupiter.com` (`NFL_SERVER` in `src/launcher.h`); `server_override=<address[:port]>` in `nfl2k5.ini` uses another.
 
 - Works: sign-in, Quick Match, OptiMatch, Create Match, the challenge, friends, invitations, the player's card, records of ranked
-  matches, the latest news (the server's `latestnews.txt`, in ONLINE DESK), signing out and in, pausing and leaving a match, coming back to the menus afterwards.
-- Empty or refused, in the game's words: leaderboards, messages, downloads, leagues, guests, voice.
+  matches, leaderboards, the latest news (the server's `latestnews.txt`, in ONLINE DESK), signing out and in, pausing and leaving a match, coming back to the menus afterwards.
+- Empty or refused, in the game's words: messages, downloads, leagues, guests, voice.
 - `src/live_proto.h/.c`: the messages, their seals (HMAC-SHA-256), sending again what was lost. The game and the server share it.
 - `src/live_link.h/.c`: the game's connection to the server, a thread of its own. The player's key: `nfl2k5_online.key`.
 - `src/live_discord.h/.c`: the launcher's Discord sign-in: opens the browser, waits for it on 127.0.0.1:32101 and hands the one-time code to
@@ -424,6 +424,12 @@ game's own, unchanged. HOST and JOIN above work without a server as before. The 
   only fail. A challenge accepted leads to `nl_open_met` (`net_link.c`): both PCs learn from the server where the other one is and
   try each other's addresses; after a while without an answer the match goes through the server. From there on it is the same match as
   with HOST / JOIN (`netplay.inc`).
+- Leaderboards (ONLINE DESK, `sub_0049A348` / `sub_0049A357`): the game's own five, 25 players a page. What they show is in the records that
+  the game sends after a ranked match anyway; the server sorts them by value 0xFFFE of each. For Passing, Rushing, Defense and Special
+  Teams the game adds up points of its own in it. For NFL Overall it sends record type 0x8005 instead: who beat whom and how much it counts
+  (less for the winner of a match that was cut short), which Xbox Live made a chess rating (Elo) of. Ours is made in the server (`rate`):
+  start 32000 (the game's own value for somebody without one), step 640, width 8000. That is chess's 1600 / 32 / 400 times 20: a choice,
+  Xbox Live's numbers are not known. A tie or a lost connection changes nothing. The player's card shows the place in NFL Overall.
 - A failed "read" never shows in the menus: a record that stays 0 for everybody was one function too many in `live_none.inc`
   (0x49A339, asked after the read is done).
 - The game draws no bar for a ping of 0 ms.

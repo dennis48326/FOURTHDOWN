@@ -19,7 +19,7 @@
 #define LV_ARG(n)    MEM32(g_esp + 4 + 4 * (n))
 #define LV_DONE(value, n) do { g_eax = (uint32_t)(value); RET(n); } while (0)
 
-enum { LT_FREE, LT_DONE, LT_LOGON, LT_USERS, LT_SESSION, LT_SEARCH, LT_START, LT_FRIENDS, LT_READ, LT_ADD };
+enum { LT_FREE, LT_DONE, LT_LOGON, LT_USERS, LT_SESSION, LT_SEARCH, LT_START, LT_FRIENDS, LT_READ, LT_ADD, LT_BOARD };
 enum { LM_USERS = 0, LM_FOUND = 0x200, LM_POINTERS = 0xA80, LM_PROBE = 0xB00, LM_PROBE_OWN = 0xD80, LM_TEXT = 0xE00, LM_BYTES = 0x1400 };
 #define LV_FOUND_BYTES 0x54u
 #define LV_TOLDS 32
@@ -112,6 +112,7 @@ static LvTask *lv_waiting(int kind, uint32_t req)       /* req 0 = any */
 }
 
 static void lv_stats_are(const uint8_t *body, int bytes);
+static void lv_board_is(const uint8_t *body, int bytes);
 
 /* The latest news. The game had them as a file of ESPN's (0x2C29C0), as UTF-16 with \r\n after every line, and shows them on a page
  * (0x5788D8, a list with a row a line: 0x36B4F0) that does not break long lines. So that is done here. */
@@ -230,6 +231,9 @@ static void lv_poll(void)
             break;
         case LV_STATS_ARE:
             lv_stats_are(b, n);
+            break;
+        case LV_BOARD_IS:
+            lv_board_is(b, n);
             break;
         case LV_NEWS:
             lv_paper_part(b, n);
@@ -824,13 +828,32 @@ void sub_0049A339(void)                 /* the read is done, put it there: task,
 }
 
 /* After a ranked match (0x2A4890): records of 0x88 bytes: 0x8001 = these are the values, 0x8003 = add them to the earlier
- * ones, 0x8005 = what both are worth, for a ranking we do not have. Each PC writes its own player's. The game waits for the
+ * ones, 0x8005 = how it went, for the ratings of both (lv_rate). Each PC writes its own player's. The game waits for the
  * task as long as the server has not said what the earlier ones are. */
+static void lv_rate(uint32_t count, uint32_t first, uint32_t at)   /* the two (+8, +0x14), who has won (+0x28: 1 = the first), how
+                                                                    * much it counts for each (+0x30, +0x38; less for a short win) */
+{
+    const uint64_t a = lv_xuid(at + 8), b = lv_xuid(at + 0x14), me = ll_xuid();
+    uint32_t i, k, won = 0;
+    double v[3];
+    LvRate r;
+    for (i = 0; i < count && i < 64; ++i, first += 0x88)    /* a tie, or a lost connection: nobody has won, nothing changes */
+        if (MEM16(first) == 0x8003 && MEM32(first + 0x14) == 1)
+            for (k = 0; k < MEM32(first + 0x1C); ++k) won |= MEM16(MEM32(first + 0x20) + 0x10 * k) == 2;
+    memcpy(v, (const void *)XBOX_PTR(at + 0x28), sizeof v);
+    if (!won || (a != me && b != me)) return;
+    r.with = a == me ? b : a;
+    r.won = a == me ? v[0] : 1 - v[0];
+    r.weight = a == me ? v[1] : v[2];
+    np_log("rating: %s, weight %.2f\n", r.won > 0.5 ? "won" : "lost", r.weight);
+    ll_send(LV_RATE, &r, sizeof r);
+}
 static uint8_t s_lv_add[64][LV_BODY];
 static int s_lv_add_bytes[64];
 static void lv_write(uint32_t count, uint32_t at, uint32_t task)
 {
     LvTask *t = lv_begin(LT_ADD, 0, task);
+    const uint32_t first = at;
     uint32_t i, k;
     const uint64_t me = ll_xuid();
     t->req = s_lv.next_req = s_lv.next_req + 256 & ~255u;
@@ -838,6 +861,7 @@ static void lv_write(uint32_t count, uint32_t at, uint32_t task)
     for (i = 0; i < count && i < 64; ++i, at += 0x88) {
         const uint32_t type = MEM16(at), attrs = MEM32(at + 0x20), board = MEM32(at + 0x14);
         int n = 0;
+        if (type == 0x8005) lv_rate(count, first, at);
         if ((type != 0x8001 && type != 0x8003) || lv_xuid(at + 8) != me) continue;
         for (k = 0; k < MEM32(at + 0x1C) && n + sizeof(LvStat) <= LV_BODY - 4; ++k) {
             const uint32_t a = attrs + 0x10 * k;
@@ -934,6 +958,83 @@ static void lv_stats_are(const uint8_t *body, int bytes)
         ll_send(LV_STATS_PUT, s_lv_add[i], s_lv_add_bytes[i]);
         if (!--t->left) t->result = 1;
     }
+}
+
+/* ---- leaderboards ---- */
+
+/* The game's own page of them (0x36BB60): which one, from which place on, 25 players, which values. */
+static struct { uint32_t req, all; int rows, values; uint16_t id[LV_ROW_VALUES]; LvBoardRow row[LV_ROWS]; LvBoardValue value[LV_ROWS][LV_ROW_VALUES]; } s_lv_board;
+
+void sub_0049A348(void)                 /* around whom (none), from, how many, which, how many values, which, event, task */
+{
+    uint8_t b[sizeof(LvBoardGet) + 2 * LV_ROW_VALUES];
+    LvBoardGet q;
+    LvTask *t;
+    int i;
+    if (!live_on()) { sub_0049A348_gen(); return; }
+    t = lv_begin(LT_BOARD, 0, LV_ARG(7));
+    memset(&s_lv_board, 0, sizeof s_lv_board);
+    s_lv_board.req = q.req = t->req;
+    s_lv_board.values = q.values = (uint8_t)min(LV_ARG(4), (uint32_t)LV_ROW_VALUES);
+    q.from = LV_ARG(1);
+    q.rows = (uint8_t)min(LV_ARG(2), (uint32_t)LV_ROWS);
+    q.board = LV_ARG(3);
+    for (i = 0; i < q.values; ++i) s_lv_board.id[i] = MEM16(LV_ARG(5) + 2 * i);
+    memcpy(b, &q, sizeof q);
+    memcpy(b + sizeof q, s_lv_board.id, 2 * q.values);
+    if (!ll_send(LV_BOARD_GET, b, (int)sizeof q + 2 * q.values)) {
+        t->kind = LT_FREE;
+        MEM32(LV_ARG(7)) = 0;
+        LV_DONE(LV_E_FAIL, 8);
+        return;
+    }
+    LV_DONE(0, 8);
+}
+
+static void lv_board_is(const uint8_t *body, int bytes)
+{
+    const int row = (int)sizeof(LvBoardRow) + s_lv_board.values * (int)sizeof(LvBoardValue);
+    LvBoardIs h;
+    LvTask *t;
+    int i;
+    if (bytes < (int)sizeof h) return;
+    memcpy(&h, body, sizeof h);
+    t = lv_waiting(LT_BOARD, h.req);
+    if (!t || h.req != s_lv_board.req || h.rows > LV_ROWS || h.first + h.count > h.rows || bytes != (int)sizeof h + h.count * row) return;
+    body += sizeof h;
+    for (i = h.first; i < h.first + h.count; ++i, body += row) {
+        memcpy(&s_lv_board.row[i], body, sizeof(LvBoardRow));
+        memcpy(s_lv_board.value[i], body + sizeof(LvBoardRow), s_lv_board.values * sizeof(LvBoardValue));
+    }
+    s_lv_board.all = h.all;
+    s_lv_board.rows = h.first + h.count;        /* (they come in order) */
+    if (s_lv_board.rows == h.rows) t->result = 1;
+    if (lv_trace()) np_log("leaderboard: %u players, %d of %d here\n", h.all, s_lv_board.rows, h.rows);
+}
+
+void sub_0049A357(void)                 /* task, room for how many players, where (0x2C each), for how many values, where, how many are in it at all, .. here, .., .. */
+{
+    const uint32_t who = LV_ARG(2), to = LV_ARG(4);
+    int i, k, rows;
+    if (!live_on()) { sub_0049A357_gen(); return; }
+    if (!lv_task(LV_ARG(0)) || !s_lv_board.values) { LV_DONE(LV_E_FAIL, 9); return; }
+    rows = (int)min(min((uint32_t)s_lv_board.rows, LV_ARG(1)), LV_ARG(3) / s_lv_board.values);
+    MEM32(LV_ARG(5)) = s_lv_board.all;
+    MEM32(LV_ARG(6)) = rows;
+    for (i = 0; i < rows; ++i) {
+        const LvBoardRow *r = &s_lv_board.row[i];
+        const uint32_t u = who + 0x2C * i;
+        memset((void *)XBOX_PTR(u), 0, 0x2C);
+        memcpy((void *)XBOX_PTR(u), &r->xuid, 8);
+        memcpy((void *)XBOX_PTR(u + 0xC), r->name, 15);
+        for (k = 0; k < s_lv_board.values; ++k) {
+            const uint32_t a = to + 0x10 * (i * s_lv_board.values + k);
+            MEM16(a) = s_lv_board.id[k];
+            MEM32(a + 4) = s_lv_board.value[i][k].type;
+            memcpy((void *)XBOX_PTR(a + 8), &s_lv_board.value[i][k].value, 8);
+        }
+    }
+    LV_DONE(0, 9);
 }
 
 /* ---- challenges ---- */

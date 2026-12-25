@@ -9,8 +9,8 @@ import base64, hashlib, hmac, http.server, json, os, random, shutil, socket, str
 
 MAGIC, MEET = 0x3156444C, 0x4D56444C
 HELLO, COOKIE, LOGIN, REFUSED, WELCOME, ACK, BYE, LINK, LINKED = range(1, 10)
-(SESSION, SESSION_END, SEARCH, PRESENCE, FRIEND, INVITE, TELL, MATCH, STATS_PUT, STATS_GET) = range(32, 42)
-(SESSION_IS, FOUND, FOUND_END, FRIEND_IS, TOLD, MATCH_KEY, STATS_ARE, KICK, NEWS) = range(64, 73)
+(SESSION, SESSION_END, SEARCH, PRESENCE, FRIEND, INVITE, TELL, MATCH, STATS_PUT, STATS_GET, BOARD_GET, RATE) = range(32, 44)
+(SESSION_IS, FOUND, FOUND_END, FRIEND_IS, TOLD, MATCH_KEY, STATS_ARE, KICK, NEWS, BOARD_IS) = range(64, 74)
 OTHER_VERSION, NAME_TAKEN, BAD_NAME, NO_ACCOUNT, CLOSED, FULL, BANNED, ELSEWHERE, LOST, LATER, NEEDS_DISCORD, WAIT, NO_DISCORD, WRONG_ADDRESS = range(3, 17)
 LV_OK = 0
 HEAD = struct.Struct('<IIIIIB')
@@ -272,6 +272,7 @@ def main():
         if server.poll() is None:
             stop(server)
     news(program)
+    boards(program)
     limits(program)
     discord(program)
     shutil.rmtree(data, ignore_errors=True)
@@ -488,6 +489,98 @@ def limits(program):
         check('nobody was lost', all(p.alive() for p in players[:20]))
     finally:
         stop(server)
+        shutil.rmtree(data, ignore_errors=True)
+
+
+def boards(program):
+    """leaderboards and the rating"""
+    data = tempfile.mkdtemp(prefix='fourthdown-test-')
+    server = start(program, data)
+    req = [900]
+
+    def page(p, board=1, start=1, rows=25, ids=(1, 2, 0xFFFE)):
+        """(players in it, [(name, values ...)])"""
+        req[0] += 1
+        p.say(BOARD_GET, struct.pack('<IIIBB', req[0], board, start, rows, len(ids)) + struct.pack('<%dH' % len(ids), *ids))
+        out = []
+        while True:
+            b = p.wait(BOARD_IS)
+            if b is None:
+                return None
+            r, total, n, first, count = struct.unpack_from('<IIBBB', b)
+            if r != req[0]:
+                continue
+            if first != len(out):
+                return None
+            for i in range(count):
+                at = 11 + i * (24 + 9 * len(ids))
+                out.append((b[at + 8:at + 24].split(b'\0')[0].decode(),) + tuple(struct.unpack_from('<BQ', b, at + 24 + 9 * k)[1] for k in range(len(ids))))
+            if len(out) == n:
+                return total, out
+
+    def put(p, board, **v):
+        p.say(STATS_PUT, b''.join(struct.pack('<IHBQ', board, int(k[1:]), 2 if k == 'i65534' else 1, x) for k, x in v.items()))
+
+    def rating(p):
+        req[0] += 1
+        p.say(STATS_GET, struct.pack('<IQ', req[0], p.xuid) + struct.pack('<IHBQ', 1, 0xFFFE, 0, 0) + struct.pack('<IHBQ', 1, 0xFFFF, 0, 0))
+        b = p.wait(STATS_ARE)
+        return struct.unpack_from('<Q', b, 4 + 7)[0], struct.unpack_from('<Q', b, 4 + 15 + 7)[0]
+
+    def play(a, b, wins, weight=1.0):
+        a.say(MATCH, struct.pack('<I', b.id)), a.wait(MATCH_KEY)
+        b.say(MATCH, struct.pack('<I', a.id)), b.wait(MATCH_KEY)
+        a.say(RATE, struct.pack('<Qdd', b.xuid, wins, weight if wins else 1.0))
+        a.alive()
+        b.say(RATE, struct.pack('<Qdd', a.xuid, 1 - wins, 1.0 if wins else weight))
+        b.alive()
+    try:
+        cat, dan, eve = Player('Cat'), Player('Dan'), Player('Eve')
+        for p in (cat, dan, eve):
+            p.login()
+        check('a leaderboard nobody is in', page(cat) == (0, []))
+        put(cat, 1, i1=1, i2=1), put(dan, 1, i1=1, i3=1), cat.alive(), dan.alive()
+        check('with one match they are in it, unrated ones by their wins', page(eve) == (2, [('Cat', 1, 1, 32000), ('Dan', 1, 0, 32000)]), page(eve))
+        play(cat, dan, 0)
+        check('the winner goes up, the loser as much down', (rating(cat), rating(dan)) == ((31680, 2), (32320, 1)), (rating(cat), rating(dan)))
+        cat.say(RATE, struct.pack('<Qdd', dan.xuid, 1.0, 1.0))
+        eve.say(RATE, struct.pack('<Qdd', dan.xuid, 1.0, 1.0)), eve.alive()
+        check('once a match, and only for a match', rating(cat)[0] == 31680 and rating(eve) == (0, 0))
+        put(eve, 1, i65534=99999, i65535=1, i1=1), eve.alive()
+        check('nobody sets their own rating', rating(eve)[0] == 32000)
+        play(cat, dan, 1, 0.5)
+        check('more for beating a better one, less for a short match', 31840 < rating(cat)[0] < 31860 and rating(dan)[0] < 32000, (rating(cat), rating(dan)))
+        for bad in (struct.pack('<Qdd', dan.xuid, float('nan'), 1.0), struct.pack('<Qdd', dan.xuid, 1.0, 1e9), b'x', b''):
+            cat.say(MATCH, struct.pack('<I', dan.id)), dan.say(MATCH, struct.pack('<I', cat.id)), dan.alive()
+            cat.say(RATE, bad)
+        check('nonsense changes nothing', 31840 < rating(cat)[0] < 31860)
+        put(cat, 2, i1=1, i65534=310), put(dan, 2, i1=1, i65534=402), put(eve, 4, i1=1, i65534=2**64 - 5), put(dan, 4, i1=1, i65534=3)
+        for p in (cat, dan, eve):
+            p.alive()
+        check('the other boards by their points', page(cat, 2, ids=(0xFFFE, 0xFFFF)) == (2, [('Dan', 402, 1), ('Cat', 310, 2)]))
+        check('fewer than none come last', [r[0] for r in page(cat, 4)[1]] == ['Dan', 'Eve'])
+        for bad in (b'', bytes(14), struct.pack('<IIIBB', 1, 1, 1, 25, 255) + bytes(510), struct.pack('<IIIBB', 1, 1, 1, 25, 9)):
+            cat.say(BOARD_GET, bad)
+        check('there is no board 0 or 6, and nobody past the end', page(cat, 0) == page(cat, 6) == (0, []) and page(cat, 1, 99) == (3, []), page(cat, 1, 99))
+        open(os.path.join(data, 'banned.txt'), 'w').write('Dan\n')
+        time.sleep(1.5)
+        check('who is banned is not in it', [r[0] for r in page(cat)[1]] == ['Eve', 'Cat'], page(cat))
+        time.sleep(5)
+        stop(server)
+        with open(os.path.join(data, 'accounts.txt'), encoding='ascii') as f:
+            text = f.read()
+        more = ''.join('player %d %s 20000 P%03d\nstat %d 1 1 1 3\nstat %d 1 65534 2 %d\n' % (x, '00' * 32, x % 1000, x, x, 40000 + x % 1000) for x in range(1000000, 1000060))
+        with open(os.path.join(data, 'accounts.txt'), 'w', encoding='ascii', newline='\n') as f:
+            f.write(text.replace('end\n', more + 'end\n'))
+        server = start(program, data)
+        cat = Player('Cat', cat.secret)
+        cat.login()
+        ids = tuple(range(1, 13)) + (0xFFFE,)
+        a, b, c = (page(cat, 1, n, 25, ids) for n in (1, 26, 51))
+        check('pages of 25, in several packets', [len(x[1]) for x in (a, b, c)] == [25, 25, 12] and a[0] == 62 and a[1][0][0] == 'P059' and b[1][0][0] == 'P034' and c[1][-1][0] == 'Cat')
+    finally:
+        if server.poll() is None:
+            stop(server)
         shutil.rmtree(data, ignore_errors=True)
 
 

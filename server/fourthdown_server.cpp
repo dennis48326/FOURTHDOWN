@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <chrono>
 #include <csignal>
+#include <cmath>
 #include <cstdarg>
 #include <cstdio>
 #include <cstdlib>
@@ -230,7 +231,7 @@ bool load_banned() {
   static fs::file_time_type last;
   std::error_code e;
   const auto t = fs::last_write_time(file("banned.txt"), e);
-  if (e) { const bool had = !g_banned.empty(); g_banned.clear(); return had; }
+  if (e) { const bool had = !g_banned.empty(); g_banned.clear(); last = {}; return had; }
   if (t == last) return false;
   last = t;
   g_banned.clear();
@@ -817,6 +818,106 @@ void invite_do(Client& c, const LvInviteDo& d) {
   for (u64 x : changed) if (Account* o = account(x)) show_both(me, *o);
 }
 
+// ---- Leaderboards ------------------------------------------------------------------------------------------
+
+// The game's five: 1 all of it, 2 passing, 3 rushing, 4 defense, 5 special teams. A player is in one with the first ranked match
+// in it (value 1 counts them), sorted by its rating. 2 to 5: the game adds points of its own to it after a match. 1: how
+// good he is, as in chess (rate).
+constexpr uint16_t kGames = 1, kWins = 2;
+constexpr double kRatingStep = 640, kRatingWidth = 8000;    // chess's 32 and 400, for players who start at 32000 instead of 1600
+std::map<u32, std::vector<u64>> g_boards;  // sorted; made again after a change
+
+int64_t value_of(const Account& a, u32 board, uint16_t id) {
+  const auto i = a.stats.find({board, id});
+  if (i == a.stats.end()) return 0;
+  return i->second.type == 1 ? int32_t(i->second.value) : i->second.type == 2 ? int64_t(i->second.value) : 0;
+}
+int64_t rating(const Account& a, u32 board) {
+  const int64_t r = value_of(a, board, LV_STAT_RATING);
+  return board == 1 && !r ? LV_FIRST_RATING : r;
+}
+const std::vector<u64>& board(u32 which) {
+  if (auto i = g_boards.find(which); i != g_boards.end()) return i->second;
+  struct Row { int64_t rating, wins, games; const Account* a; };
+  std::vector<Row> rows;
+  if (which >= 1 && which <= 5)
+    for (const auto& [x, a] : g_accounts)
+      if (value_of(*a, which, kGames) > 0 && !g_banned.count(lower(a->name)))
+        rows.push_back({rating(*a, which), value_of(*a, 1, kWins), value_of(*a, which, kGames), a.get()});
+  std::sort(rows.begin(), rows.end(), [](const Row& a, const Row& b) {
+    return a.rating != b.rating ? a.rating > b.rating : a.wins != b.wins ? a.wins > b.wins : a.games != b.games ? a.games < b.games : a.a->xuid < b.a->xuid;
+  });
+  std::vector<u64> sorted;
+  for (const Row& r : rows) sorted.push_back(r.a->xuid);
+  if (which < 1 || which > 5) { static const std::vector<u64> none; return none; }
+  return g_boards[which] = std::move(sorted);
+}
+// A value as the game asks for it: one he has sent, or his rating or place.
+Stat stat_of(const Account& a, u32 which, uint16_t id) {
+  if (id == LV_STAT_RANK) {
+    const auto& b = board(which);
+    const auto i = std::find(b.begin(), b.end(), a.xuid);
+    return i == b.end() ? Stat{0, 0} : Stat{1, u64(i - b.begin() + 1)};
+  }
+  if (id == LV_STAT_RATING && which == 1) return value_of(a, 1, kGames) > 0 ? Stat{2, u64(rating(a, 1))} : Stat{0, 0};
+  const auto i = a.stats.find({which, id});
+  return i == a.stats.end() ? Stat{0, 0} : i->second;
+}
+void board_get(Client& c, Reader& r) {
+  const LvBoardGet q = r.get<LvBoardGet>();
+  if (!r.ok || q.values > LV_ROW_VALUES || r.n != 2 * q.values) return;
+  std::vector<uint16_t> ids;
+  for (int i = 0; i < q.values; ++i) ids.push_back(r.get<uint16_t>());
+  const auto& b = board(q.board);
+  const size_t from = q.from ? q.from - 1 : 0;
+  LvBoardIs head{};
+  head.req = q.req;
+  head.all = u32(b.size());
+  head.rows = u8(from < b.size() ? std::min<size_t>({q.rows, LV_ROWS, b.size() - from}) : 0);
+  const int most = int((LV_BODY - sizeof head) / (sizeof(LvBoardRow) + ids.size() * sizeof(LvBoardValue)));
+  do {
+    head.count = u8(std::min(most, head.rows - head.first));
+    Writer w;
+    w << head;
+    for (int i = 0; i < head.count; ++i) {
+      const Account& a = *account(b[from + head.first + i]);
+      LvBoardRow row{};
+      row.xuid = a.xuid;
+      std::snprintf(row.name, sizeof row.name, "%s", a.name.c_str());
+      w << row;
+      for (const uint16_t id : ids) { const Stat s = stat_of(a, q.board, id); w << LvBoardValue{s.type, s.value}; }
+    }
+    say(c, LV_BOARD_IS, w);
+    head.first += head.count;
+  } while (head.first < head.rows);
+}
+
+// The rating after a ranked match. Both of them say how it went, one after the other, each for himself; both are rated by what
+// they had when the match began. Without a match that was arranged here, or a second time, nothing happens.
+struct Rated { double before[2]; bool said[2] = {}; double won[2] = {}; u64 at = 0; };
+std::map<std::pair<u64, u64>, Rated> g_rated;
+
+void rate_begin(const Account& a, const Account& b) {
+  const Account& x = a.xuid < b.xuid ? a : b;
+  const Account& y = a.xuid < b.xuid ? b : a;
+  g_rated[{x.xuid, y.xuid}] = {{double(rating(x, 1)), double(rating(y, 1))}, {}, {}, now_ms()};
+}
+void rate(Account& a, const LvRate& q) {
+  const auto i = g_rated.find({std::min(a.xuid, q.with), std::max(a.xuid, q.with)});
+  const int me = a.xuid < q.with ? 0 : 1;
+  if (i == g_rated.end() || i->second.said[me] || !(q.won >= 0 && q.won <= 1 && q.weight >= 0 && q.weight <= 1)) return;
+  Rated& m = i->second;
+  m.said[me] = true;
+  m.won[me] = q.won;
+  const double expected = 1 / (1 + std::pow(10.0, (m.before[!me] - m.before[me]) / kRatingWidth));
+  const int64_t now = std::max<int64_t>(1, std::llround(double(rating(a, 1)) + kRatingStep * q.weight * (q.won - expected)));
+  log("%s %s: rating %lld, was %.0f", a.name.c_str(), q.won > 0.5 ? "has won" : "has lost", (long long)now, m.before[me]);
+  if (m.said[!me] && m.won[0] + m.won[1] != 1) log("(the two do not agree who has won)");
+  a.stats[{1, LV_STAT_RATING}] = {2, u64(now)};
+  g_boards.clear();
+  g_dirty = true;
+}
+
 void match_with(Client& c, u32 id) {
   Client* o = client(id);
   if (!o || o == &c || !same_game(c, *o) || strangers(*c.a, *o->a)) return;
@@ -826,7 +927,7 @@ void match_with(Client& c, u32 id) {
       if (x->who[side] == c.id && x->who[!side] == o->id && !(x->asked[0] && x->asked[1])) m = x.get();      // (his own first question again?)
   if (m) {
     const int side = m->who[0] == c.id ? 0 : 1;
-    if (!m->asked[side]) { m->asked[side] = true; log("%s plays %s", c.a->name.c_str(), o->a->name.c_str()); }
+    if (!m->asked[side]) { m->asked[side] = true; rate_begin(*c.a, *o->a); log("%s plays %s", c.a->name.c_str(), o->a->name.c_str()); }
   } else {
     auto n = std::make_unique<Match>();
     m = n.get();
@@ -870,10 +971,14 @@ void handle(Client& c, int kind, const u8* body, int n) {
     case LV_STATS_PUT:
       while (r.n >= int(sizeof(LvStat))) {
         const LvStat s = r.get<LvStat>();
+        if (s.id == LV_STAT_RANK || (s.id == LV_STAT_RATING && s.board == 1)) continue;     // (ours)
         if (c.a->stats.size() < kStats || c.a->stats.count({s.board, s.id})) c.a->stats[{s.board, s.id}] = {s.type, s.value};
       }
+      g_boards.clear();
       g_dirty = true;
       return;
+    case LV_BOARD_GET: return board_get(c, r);
+    case LV_RATE: { const LvRate q = r.get<LvRate>(); if (r.ok) rate(*c.a, q); return; }
     case LV_STATS_GET: {
       const u32 req = r.get<u32>();
       const Account* a = account(r.get<u64>());
@@ -882,9 +987,9 @@ void handle(Client& c, int kind, const u8* body, int n) {
       w << req;
       while (r.n >= int(sizeof(LvStat))) {
         LvStat s = r.get<LvStat>();
-        s.type = 0;
-        s.value = 0;
-        if (a) if (auto i = a->stats.find({s.board, s.id}); i != a->stats.end()) { s.type = i->second.type; s.value = i->second.value; }
+        const Stat v = a ? stat_of(*a, s.board, s.id) : Stat{0, 0};
+        s.type = v.type;
+        s.value = v.value;
         w << s;
       }
       return say(c, LV_STATS_ARE, w);
@@ -1028,7 +1133,9 @@ void tick() {
   }
   for (auto i = g_callers.begin(); i != g_callers.end();) i = now - i->second.at > (i->second.names.have < 0 && i->second.links.have < 0 ? 60000u : 3600000u) ? g_callers.erase(i) : std::next(i);
   if (load_news()) for (auto& [id, c] : g_clients) c->paper = true;
-  if (load_banned())
+  for (auto i = g_rated.begin(); i != g_rated.end();) i = now - i->second.at > 12 * 3600000u ? g_rated.erase(i) : std::next(i);
+  if (load_banned()) {
+    g_boards.clear();
     for (auto& [id, c] : g_clients)
       if (!c->gone && g_banned.count(lower(c->a->name))) {
         const u8 why = LV_BANNED;
@@ -1036,6 +1143,7 @@ void tick() {
         lv_pipe_run(&c->pipe, now, 0, out, c.get());
         drop(*c, "is banned");
       }
+  }
   if (g_dirty && now - g_saved > 5000) { g_saved = now; save(); }
 }
 

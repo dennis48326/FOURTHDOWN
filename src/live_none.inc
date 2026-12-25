@@ -1,5 +1,5 @@
 /* Functions of Xbox Live that fail here, and how many arguments each has (made by analysis, included by live.inc): content
- * download, messages, teams, leaderboards, the search for the game's own servers, voice. */
+ * download, messages, teams, the search for the game's own servers, voice. */
 LV_NOT_HERE(00484E26, 4)
 LV_NOT_HERE(00499E0B, 9)
 LV_NOT_HERE(00499E38, 2)
@@ -9,8 +9,6 @@ LV_NOT_HERE(00499E9F, 2)
 LV_NOT_HERE(00499EAA, 4)
 LV_NOT_HERE(00499EFB, 4)
 LV_NOT_HERE(0049A074, 7)
-LV_NOT_HERE(0049A348, 8)
-LV_NOT_HERE(0049A357, 9)
 LV_NOT_HERE(0049C4A5, 4)
 LV_NOT_HERE(0049C4B0, 1)
 LV_NOT_HERE(0049CB3C, 1)

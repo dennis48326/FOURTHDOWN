@@ -50,6 +50,17 @@ the file, or when it is empty, the game says that there is no news.
 - At most 2400 letters; the game shows about 98 lines and breaks long ones by itself.
 - Plain English letters, digits and signs: the game's lettering has no others (they become `?`).
 
+## Leaderboards
+
+In the game under XBOX LIVE, ONLINE DESK, LEADERBOARDS: NFL Overall, Passing, Rushing, Defense, Special Teams. There is nothing to
+set up. A player is in them after the first ranked match; matches from before this version count too.
+
+- NFL Overall goes by a rating, as in chess: beating a stronger player brings more than beating a weaker one. Everybody starts with the
+  same, and matches count for it from this version on; among equal ratings, the one with more wins is first.
+- The others go by yards or by the game's own points for the matches so far.
+- Both need this version: with an older server the page stays empty, and an older game does not send how a match changes the rating.
+- Names in `banned.txt` are not in them. If the server is restarted during a match, that match does not change the ratings.
+
 ## The Discord sign-in
 
 Once, by whoever runs the server:
@@ -129,7 +140,7 @@ start with a damaged one instead of writing over it.
 
 - Keep a result for later: if the server is off at the moment a ranked match ends, that match is not recorded.
 - Change the game's rule for a tie: it is counted as a "drop" for both players.
-- Voice, leagues, leaderboards, messages, downloads and guest players: the menus say that there is nothing, or that it failed.
+- Voice, leagues, messages, downloads and guest players: the menus say that there is nothing, or that it failed.
 - Check results. Each PC reports its own player's record, as on the Xbox. Somebody who changes their game can report anything.
 - Hide players from each other: opponents see each other's internet address.
 
