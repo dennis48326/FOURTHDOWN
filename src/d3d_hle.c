@@ -306,6 +306,7 @@ void sub_0012A2F0(void);
 extern void sub_0012DDC0_gen(void);
 void sub_0012DDC0(void);
 extern void sub_00127FE0_gen(void);         /* live.inc */
+extern void sub_002C29C0_gen(void);         /* live.inc */
 void sub_00127FE0(void);
 extern void sub_00129780_gen(void);
 void sub_00129780(void);

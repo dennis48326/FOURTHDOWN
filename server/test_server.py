@@ -10,7 +10,7 @@ import base64, hashlib, hmac, http.server, json, os, random, shutil, socket, str
 MAGIC, MEET = 0x3156444C, 0x4D56444C
 HELLO, COOKIE, LOGIN, REFUSED, WELCOME, ACK, BYE, LINK, LINKED = range(1, 10)
 (SESSION, SESSION_END, SEARCH, PRESENCE, FRIEND, INVITE, TELL, MATCH, STATS_PUT, STATS_GET) = range(32, 42)
-(SESSION_IS, FOUND, FOUND_END, FRIEND_IS, TOLD, MATCH_KEY, STATS_ARE, KICK) = range(64, 72)
+(SESSION_IS, FOUND, FOUND_END, FRIEND_IS, TOLD, MATCH_KEY, STATS_ARE, KICK, NEWS) = range(64, 73)
 OTHER_VERSION, NAME_TAKEN, BAD_NAME, NO_ACCOUNT, CLOSED, FULL, BANNED, ELSEWHERE, LOST, LATER, NEEDS_DISCORD, WAIT, NO_DISCORD, WRONG_ADDRESS = range(3, 17)
 LV_OK = 0
 HEAD = struct.Struct('<IIIIIB')
@@ -271,6 +271,7 @@ def main():
     finally:
         if server.poll() is None:
             stop(server)
+    news(program)
     limits(program)
     discord(program)
     shutil.rmtree(data, ignore_errors=True)
@@ -485,6 +486,53 @@ def limits(program):
         n = players[0].search()
         check('25 of 45 matches, no more', n is not None and len(n) == 25, n is not None and len(n))
         check('nobody was lost', all(p.alive() for p in players[:20]))
+    finally:
+        stop(server)
+        shutil.rmtree(data, ignore_errors=True)
+
+
+def news(program):
+    """latestnews.txt"""
+    data = tempfile.mkdtemp(prefix='fourthdown_')
+    path = os.path.join(data, 'latestnews.txt')
+
+    def write(b):
+        with open(path, 'wb') as f:
+            f.write(b)
+
+    def read(p, seconds=3):
+        text, part = b'', 0
+        while True:
+            b = p.wait(NEWS, seconds)
+            if b is None:
+                return None
+            assert b[0] == part
+            text, part = text + b[2:], part + 1
+            if part == b[1]:
+                return text
+
+    server = start(program, data)
+    try:
+        ann = Player('Ann')
+        check('no latestnews.txt, no news', ann.login() and read(ann, 0.5) is None)
+        write('\ufeffWelcome \u201cback\u201d \u2013 it\u2019s on!\r\n\r\nMatches \u2022 8 pm \u00e9\r\n\r\n'.encode())
+        want = b'Welcome "back" - it\'s on!\n\nMatches * 8 pm ?'
+        r = read(ann)
+        check('news for those who are here already', r == want, r)
+        ben = Player('Ben')
+        r = ben.login() and read(ben)
+        check('and at the sign-in', r == want, r)
+        write('Notepad\r\nUnicode'.encode('utf-16'))
+        r = read(ben)
+        check('a file in UTF-16', r == b'Notepad\nUnicode', r)
+        write(b'x' * 3000 + b'\n' + b'y' * 100000)
+        r = read(ben)
+        check('too long: cut', r == b'x' * 2400, r and len(r))
+        write(bytes(range(256)) * 3)
+        r = read(ben)
+        check('rubbish: only what can be shown', r and all(c == 10 or 32 <= c < 127 for c in r), r)
+        os.remove(path)
+        check('taken away again', read(ben) == b'' and ann.alive() and ben.alive())
     finally:
         stop(server)
         shutil.rmtree(data, ignore_errors=True)

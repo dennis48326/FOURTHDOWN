@@ -509,7 +509,7 @@ static void np_run(uint32_t ctx)
     const ULONGLONG now = GetTickCount64();
     static uint32_t shown;
     const uint32_t top = MEM32(ctx + 8 * MEM32(ctx + 0x100));
-    if (s_np.state == NP_MATCH && top != shown) np_log("screen %X (%u deep), session %u\n", top, MEM32(ctx + 0x100), MEM32(0xBB7F4C));
+    if ((s_np.state == NP_MATCH || getenv("NFL_LIVE_TRACE")) && top != shown) np_log("screen %X (%u deep), session %u\n", top, MEM32(ctx + 0x100), MEM32(0xBB7F4C));
     shown = top;
     /* The menu itself has to be running, on both sides: not one of the questions it opens with ("Save your VIP now?"),
      * under which the match could not start. */

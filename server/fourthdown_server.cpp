@@ -243,6 +243,59 @@ bool load_banned() {
   return true;
 }
 
+// latestnews.txt in the data folder: what the game shows after the sign-in and under LATEST NEWS. Read again when it changes.
+std::string g_news;
+std::string plain(const std::string& in) {     // as the game's lettering has it; the file as Notepad writes it
+  std::u32string u;
+  if (in.size() >= 2 && u8(in[0]) == 0xFF && u8(in[1]) == 0xFE) {
+    for (size_t i = 2; i + 1 < in.size(); i += 2) u += char32_t(u8(in[i]) | u8(in[i + 1]) << 8);
+  } else
+    for (size_t i = 0; i < in.size();) {
+      const u8 b = u8(in[i]);
+      const int more = b >= 0xF0 ? 3 : b >= 0xE0 ? 2 : b >= 0xC0 ? 1 : 0;
+      char32_t v = more ? b & (0x3F >> more) : b;
+      int k = 1;
+      for (; k <= more && i + k < in.size() && (u8(in[i + k]) & 0xC0) == 0x80; ++k) v = v << 6 | (u8(in[i + k]) & 0x3F);
+      if (k <= more) { v = b; k = 1; }         // (not UTF-8)
+      u += v;
+      i += k;
+    }
+  std::string out;
+  for (char32_t v : u) {
+    if (v == 10 || (v >= 32 && v < 127)) out += char(v);
+    else if (v == 9) out += "    ";
+    else if (v == 0x2018 || v == 0x2019) out += '\'';
+    else if (v == 0x201C || v == 0x201D) out += '"';
+    else if (v == 0x2013 || v == 0x2014) out += '-';
+    else if (v == 0x2026) out += "...";
+    else if (v == 0x2022) out += '*';
+    else if (v == 0xA0) out += ' ';
+    else if (v != 13 && v != 0xFEFF && v >= 32) out += '?';
+  }
+  const size_t from = out.find_first_not_of('\n'), to = out.find_last_not_of(" \n");
+  return to == std::string::npos ? "" : out.substr(from, to + 1 - from);
+}
+bool load_news() {
+  static fs::file_time_type last;
+  std::error_code e;
+  const auto t = fs::last_write_time(file("latestnews.txt"), e);
+  if (e) { const bool had = !g_news.empty(); g_news.clear(); last = {}; if (had) log("latestnews.txt is gone: no news"); return had; }
+  if (t == last) return false;
+  std::ifstream f(file("latestnews.txt"), std::ios::binary);
+  if (!f) return false;                    // (just being written: the next second)
+  last = t;
+  std::string all(65536, 0);
+  f.read(all.data(), std::streamsize(all.size()));
+  all.resize(size_t(f.gcount()));
+  std::string n = plain(all);
+  const bool cut = n.size() > LV_NEWS_ROOM;
+  if (cut) n.resize(LV_NEWS_ROOM);
+  if (n == g_news) return false;
+  g_news = n;
+  log("latestnews.txt: %zu letters%s", n.size(), cut ? ", the rest is too much for the game's page" : "");
+  return true;
+}
+
 // discord.txt in the data folder: "id <number>" and "secret <text>", from Discord's page for the app. No file: names and keys only.
 bool load_discord(std::string& secret) {
   std::ifstream f(file("discord.txt"));
@@ -278,6 +331,7 @@ struct Client {
   LvPresence presence{};
   Session session;                         // id 0 = none
   Bucket messages;
+  bool paper = false;                      // latestnews.txt is to be sent
   std::set<u64> news;                      // friends whose state he has not been told yet
   bool gone = false;
 };
@@ -488,6 +542,7 @@ void login(const sockaddr_in& from, const LvLogin& l) {
   Client& me = *(g_clients[c->id] = std::move(c));
   log("%s signed in%s (%zu online)", a->name.c_str(), where(from).c_str(), g_online.size());
   welcome(me);
+  me.paper = !g_news.empty();
   for (u64 x : a->friends) if (Account* f = account(x)) show(me, *f);
   for (u64 x : a->asked) if (Account* f = account(x)) show(me, *f);
   int asks = 0;
@@ -939,6 +994,15 @@ void tick() {
   static u64 second = 0;
   for (auto& [id, c] : g_clients) {
     if (c->gone) continue;
+    if (c->paper && room(*c)) {
+      const int parts = std::max(1, int((g_news.size() + LV_NEWS_PART - 1) / LV_NEWS_PART));
+      for (int i = 0; i < parts; ++i) {
+        std::string b{char(i), char(parts)};
+        b += g_news.substr(size_t(i) * LV_NEWS_PART, LV_NEWS_PART);
+        say(*c, LV_NEWS, b.data(), b.size());
+      }
+      c->paper = false;
+    }
     while (!c->news.empty() && room(*c)) {
       if (const Account* f = account(*c->news.begin())) show_now(*c, *f);
       c->news.erase(c->news.begin());
@@ -963,6 +1027,7 @@ void tick() {
     g_matches.erase(g_matches.begin() + i);
   }
   for (auto i = g_callers.begin(); i != g_callers.end();) i = now - i->second.at > (i->second.names.have < 0 && i->second.links.have < 0 ? 60000u : 3600000u) ? g_callers.erase(i) : std::next(i);
+  if (load_news()) for (auto& [id, c] : g_clients) c->paper = true;
   if (load_banned())
     for (auto& [id, c] : g_clients)
       if (!c->gone && g_banned.count(lower(c->a->name))) {
@@ -989,6 +1054,7 @@ void usage() {
       "  --closed           no new names: only players who were here before\n"
       "  --verbose          players' addresses in the log\n",
       LV_PORT);
+  std::printf("\nlatestnews.txt in the data folder is shown to the players when they sign in.");
   std::printf("\nThe Discord sign-in is on when there is a discord.txt in the data folder (README.md).\n");
 }
 
@@ -1063,6 +1129,7 @@ int main(int argc, char** argv) {
     return 1;
   }
   load_banned();
+  load_news();
   std::string secret;
   if (!load_discord(secret)) {
     std::printf("%s needs two lines: id <the application's number> and secret <its client secret>. Without the file the server works without Discord.\n", file("discord.txt").string().c_str());

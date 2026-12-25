@@ -402,8 +402,8 @@ game's own, unchanged. HOST and JOIN above work without a server as before. The 
 `majesticjupiter.com` (`NFL_SERVER` in `src/launcher.h`); `server_override=<address[:port]>` in `nfl2k5.ini` uses another.
 
 - Works: sign-in, Quick Match, OptiMatch, Create Match, the challenge, friends, invitations, the player's card, records of ranked
-  matches, signing out and in, pausing and leaving a match, coming back to the menus afterwards.
-- Empty or refused, in the game's words: leaderboards, messages, news, downloads, leagues, guests, voice.
+  matches, the latest news (the server's `latestnews.txt`, in ONLINE DESK), signing out and in, pausing and leaving a match, coming back to the menus afterwards.
+- Empty or refused, in the game's words: leaderboards, messages, downloads, leagues, guests, voice.
 - `src/live_proto.h/.c`: the messages, their seals (HMAC-SHA-256), sending again what was lost. The game and the server share it.
 - `src/live_link.h/.c`: the game's connection to the server, a thread of its own. The player's key: `nfl2k5_online.key`.
 - `src/live_discord.h/.c`: the launcher's Discord sign-in: opens the browser, waits for it on 127.0.0.1:32101 and hands the one-time code to

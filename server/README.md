@@ -41,6 +41,15 @@ To keep somebody out, write the name on a line of `banned.txt` in the data folde
 
 Only friends: let everybody sign in once, then start the server with `--closed`.
 
+## The latest news
+
+Write what players should read into `latestnews.txt` in the data folder, with Notepad for example. They find it in the game under
+XBOX LIVE, ONLINE DESK, LATEST NEWS. Changes reach everybody within a second or two, also those who are online, without a restart. Without
+the file, or when it is empty, the game says that there is no news.
+
+- At most 2400 letters; the game shows about 98 lines and breaks long ones by itself.
+- Plain English letters, digits and signs: the game's lettering has no others (they become `?`).
+
 ## The Discord sign-in
 
 Once, by whoever runs the server:
@@ -120,7 +129,7 @@ start with a damaged one instead of writing over it.
 
 - Keep a result for later: if the server is off at the moment a ranked match ends, that match is not recorded.
 - Change the game's rule for a tie: it is counted as a "drop" for both players.
-- Voice, leagues, leaderboards, messages, news, downloads and guest players: the menus say that there is nothing, or that it failed.
+- Voice, leagues, leaderboards, messages, downloads and guest players: the menus say that there is nothing, or that it failed.
 - Check results. Each PC reports its own player's record, as on the Xbox. Somebody who changes their game can report anything.
 - Hide players from each other: opponents see each other's internet address.
 

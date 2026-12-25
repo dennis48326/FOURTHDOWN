@@ -28,6 +28,8 @@ extern "C" {
 #define LV_MEET_MAGIC 0x4D56444Cu       /* "LDVM" */
 #define LV_BODY 1152
 #define LV_WINDOW 64
+#define LV_NEWS_ROOM 2400               /* letters: what the game's page has room for */
+#define LV_NEWS_PART 1100
 #define LV_MAC 8
 
 enum {
@@ -52,7 +54,8 @@ enum {
     LV_TOLD,                            /* u32 from; then what */
     LV_MATCH_KEY,                       /* LvMatchKey */
     LV_STATS_ARE,                       /* u32 req; then LvStat ... */
-    LV_KICK                             /* u8 why (below) */
+    LV_KICK,                            /* u8 why (below) */
+    LV_NEWS                             /* u8 part (0 ...), u8 parts; then some of the text, a byte a letter, lines end with \n */
 };
 
 /* why not */

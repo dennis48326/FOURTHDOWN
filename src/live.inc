@@ -43,6 +43,8 @@ static struct {
     unsigned told_in, told_out;
     LvMatchKey key;
     int have_key, lost_told;
+    char paper[LV_NEWS_ROOM + 1];       /* the server's latest news */
+    int paper_bytes, paper_part;
     uint32_t next_req;
     ULONGLONG wait_until;
 } s_lv;
@@ -111,6 +113,60 @@ static LvTask *lv_waiting(int kind, uint32_t req)       /* req 0 = any */
 
 static void lv_stats_are(const uint8_t *body, int bytes);
 
+/* The latest news. The game had them as a file of ESPN's (0x2C29C0), as UTF-16 with \r\n after every line, and shows them on a page
+ * (0x5788D8, a list with a row a line: 0x36B4F0) that does not break long lines. So that is done here. */
+#define LV_PAPER 0x00C8C868u            /* room for LV_PAPER_ROOM letters; how many: */
+#define LV_PAPER_LETTERS 0x00C8DBF0u
+#define LV_PAPER_ROOM 2498
+#define LV_PAPER_WIDTH 2760             /* the page's, in hundredths of the letters' size */
+static void lv_paper(void)
+{
+    static const uint8_t wide[95] = {   /* the page's lettering is Arial */
+        28, 28, 36, 56, 56, 89, 67, 19, 33, 33, 39, 58, 28, 33, 28, 28, 56, 56, 56, 56, 56, 56, 56, 56,
+        56, 56, 28, 28, 58, 58, 58, 56, 102, 67, 67, 72, 72, 67, 61, 78, 72, 28, 50, 67, 56, 83, 72, 78,
+        67, 78, 72, 67, 61, 72, 67, 94, 67, 67, 61, 28, 28, 28, 47, 56, 33, 56, 56, 50, 56, 56, 28, 56,
+        56, 22, 22, 50, 22, 83, 56, 56, 56, 56, 33, 50, 28, 56, 50, 72, 50, 50, 50, 33, 26, 33, 58};
+    const char *p = s_lv.paper;
+    int n = 0, lines = 0;
+    if (s_lv.paper_bytes)
+        for (; lines < 98; ++lines) {
+            int k = 0, i, x = 0;
+            for (; p[k] && p[k] != '\n'; ++k) {
+                const uint8_t c = (uint8_t)p[k];
+                if ((x += c >= 32 && c < 127 ? wide[c - 32] : 100) > LV_PAPER_WIDTH) break;
+            }
+            if (p[k] && p[k] != '\n') {         /* at the last space that fits */
+                for (i = k; i && p[i] != ' '; --i) {}
+                if (i) k = i;
+            }
+            if (n + k + 2 > LV_PAPER_ROOM) break;
+            for (i = 0; i < k; ++i) MEM16(LV_PAPER + 2 * n++) = (uint8_t)p[i];
+            MEM16(LV_PAPER + 2 * n++) = '\r';
+            MEM16(LV_PAPER + 2 * n++) = '\n';
+            p += k;
+            if (*p == ' ') while (*p == ' ') ++p;
+            else if (*p == '\n') ++p;
+            if (!*p) break;
+        }
+    MEM16(LV_PAPER + 2 * n) = 0;
+    MEM32(LV_PAPER_LETTERS) = n;
+}
+static void lv_paper_part(const uint8_t *b, int n)
+{
+    if (n < 2) return;
+    if (!b[0]) s_lv.paper_part = s_lv.paper_bytes = 0;
+    if (b[0] != s_lv.paper_part || s_lv.paper_bytes + n - 2 > LV_NEWS_ROOM) return;
+    memcpy(s_lv.paper + s_lv.paper_bytes, b + 2, n - 2);
+    s_lv.paper_bytes += n - 2;
+    s_lv.paper[s_lv.paper_bytes] = 0;
+    if (++s_lv.paper_part == b[1]) lv_paper();
+}
+void sub_002C29C0(void)                 /* "Checking Latest News", on the way into Xbox Live */
+{
+    sub_002C29C0_gen();
+    if (live_on()) lv_paper();
+}
+
 static void lv_friend(const LvFriendIs *f)
 {
     int i;
@@ -174,6 +230,9 @@ static void lv_poll(void)
             break;
         case LV_STATS_ARE:
             lv_stats_are(b, n);
+            break;
+        case LV_NEWS:
+            lv_paper_part(b, n);
             break;
         }
 }
@@ -258,6 +317,7 @@ void xdk_XOnlineLogon(void)                 /* users, services, how many, event,
     s_lv_users = LV_ARG(0);
     s_lv.friends_new = s_lv.friends_end = 0;
     s_lv.news = 0;
+    s_lv.paper_bytes = 0;
     np_log("signing in to %s as %s\n", s_lv.server, s_lv.name);
     if (!ll_open(s_lv.server, s_lv.name, lv_play)) { MEM32(LV_ARG(4)) = 0; LV_DONE(0x80151000u, 5); return; }
     lv_begin(LT_LOGON, 0, LV_ARG(4));
