@@ -171,6 +171,11 @@ console: see Memory below).
   confines its 3D scene to 40..679 x 16..463, and drawn past it the stadium backdrop (its own
   projection) won the depth test above the stands, the smeared band at the top of the field
   (`NFL_NO_WINDOW_CLIP=1` brings it back).
+- `nv2a_pb_exec.c` (2026-12-27): the near plane triangles are clipped at is SET_CLIP_MIN
+  (0x0394), as on the hardware, not c[59].z. This game keeps its own values in c[59]: the
+  team select's 3D helmets could leave 0.97 there, and the names, arrows and uniforms, drawn
+  at depth 0, were clipped away for the whole visit (pressing A on QUICK GAME within about
+  1.5 s of the main menu appearing).
 
 ## Debug switches (this project)
 

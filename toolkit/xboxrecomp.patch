@@ -1,5 +1,5 @@
 diff --git a/docs/runtime/environment-variables.md b/docs/runtime/environment-variables.md
-index 0ea48b3..e211bbc 100644
+index 0ea48b3..552993f 100644
 --- a/docs/runtime/environment-variables.md
 +++ b/docs/runtime/environment-variables.md
 @@ -59,6 +59,7 @@ Opt-ins that change how the kernel layer behaves. Each fixes a class of titles;
@@ -10,6 +10,15 @@ index 0ea48b3..e211bbc 100644
  | `RECOMP_WIN_PLACEHOLDER` | off | Reserves the guest window with placeholders on Windows hosts where fixed bases are taken. | `xbox_memory_layout.c` |
  | `RECOMP_TITLE_KEVENTS=1` | off | Host events for events a title builds inline instead of through `KeInitializeEvent`. | `kernel_bridge.c` |
  | `RECOMP_GUEST_LOCK=1` | off | Only one guest thread runs guest code at a time. | `kernel_guest_cpu.c` |
+@@ -97,7 +98,7 @@ The executor is itself opt-in: set `RECOMP_PB_EXEC=1` to execute the pushbuffer.
+ | `RECOMP_PGRAPH_TRAP=1` | off | Traps D3D's software methods (a `NO_OPERATION` with a value) to the title's own graphics interrupt handler, as the GPU does, and holds the pushbuffer until the handler acknowledges (100 ms at most). D3D8 3925 flips this way, so its `Present` never returns without it. Windows only. | `nv2a_pb_exec.c`, `xbox_memory_layout.c`, `kernel_bridge.c` |
+ | `RECOMP_TRAP_SPIN=0` | on | With the above: waits for the acknowledgement in 2 ms steps instead of polling, and answers D3D's PFB flush only once per step. | `xbox_memory_layout.c` |
+ | `RECOMP_FFP_FLIP_NORMALS` | off | Lights the side of a fixed-function mesh that faces the viewer. Not hardware behaviour. | `nv2a_pb_exec.c` |
+-| `RECOMP_CLIP_NEAR_Z` | on | `0` turns off the near-plane clip. | `nv2a_pb_exec.c` |
++| `RECOMP_CLIP_NEAR_Z` | on | `0` turns off the near-plane clip (at SET_CLIP_MIN, 0x0394). | `nv2a_pb_exec.c` |
+ | `RECOMP_SWIZZLED_RT` | on | `0` stops rendering into swizzled render targets. | `nv2a_pb_exec.c` |
+ | `RECOMP_NO_COMBINERS` | off | Skips the register combiners. | `nv2a_pb_exec.c` |
+ | `RECOMP_NO_VSH` | off | Skips vertex programs. | `nv2a_pb_exec.c` |
 @@ -109,6 +110,15 @@ The executor is itself opt-in: set `RECOMP_PB_EXEC=1` to execute the pushbuffer.
  | `RECOMP_RASTER_TEST` | off | Bring-up aid: draws a magenta triangle after every clear, to prove the rasteriser and presenter work. | `nv2a_pb_exec.c` |
  | `RECOMP_FFP_TRACE` | off | Matrix and first vertices of the first fixed-function batches. | `nv2a_pb_exec.c` |
@@ -1413,7 +1422,7 @@ index 8abfc5f..bf04f63 100644
  void nv2a_rc_unpack(uint32_t argb, float out[4]);
  
 diff --git a/src/kernel/nv2a_pb_exec.c b/src/kernel/nv2a_pb_exec.c
-index fa82d87..0269201 100644
+index fa82d87..004ba53 100644
 --- a/src/kernel/nv2a_pb_exec.c
 +++ b/src/kernel/nv2a_pb_exec.c
 @@ -43,6 +43,7 @@
@@ -6070,6 +6079,26 @@ index fa82d87..0269201 100644
      /* The edge functions are linear, so a barycentric moves by a constant per
       * pixel step. l0 = w1/area, l1 = w2/area, l2 = w0/area as in xf_rows. */
      T.dl[0][0] = -(c[1] - b[1]) * T.inv_area;  T.dl[0][1] = (c[0] - b[0]) * T.inv_area;
+@@ -3443,7 +6459,7 @@ static void raster_xf_triangle(const Nv2aVshOutput *va, const Nv2aVshOutput *vb,
+  *
+  * The polygon is clipped against w = NV_CLIP_W and then the near plane
+  * z = 0 (Sutherland-Hodgman), divided back by w, and fanned. The near plane
+- * is screen z = the viewport's z offset (s_xf_o[2], 0 for D3D). Clipping at
++ * is screen z = SET_CLIP_MIN (s_xf_o[2], see xf_set_viewport). Clipping at
+  * w alone let geometry between the eye and the near plane through at huge
+  * screen coordinates: torn streaks at the frame's edges. RECOMP_CLIP_NEAR_Z=0
+  * clips at w only.
+@@ -3451,8 +6467,8 @@ static void raster_xf_triangle(const Nv2aVshOutput *va, const Nv2aVshOutput *vb,
+  * check, which is correct, just slower for huge off-screen triangles. */
+ #define NV_CLIP_W 1e-3f
+ 
+-/* The z offset of the current batch's screen-space transform (the near
+- * plane, see above), scaled like the vertices. Set by xf_set_viewport(). */
++/* The current batch's viewport offset (x, y) and near plane (z, see above),
++ * scaled like the vertices. Set by xf_set_viewport(). */
+ static float s_xf_o[3];
+ 
+ /* a * s + b * t, each weight computed on its own: with a vertex at 1e26 and
 @@ -3470,19 +6486,24 @@ static void xf_lerp(const Nv2aVshOutput *a, const Nv2aVshOutput *b, float s,
  
  /* Signed distance of a vertex in (x*w, y*w, z*w, w) to clip plane `pl`:
@@ -6099,7 +6128,7 @@ index fa82d87..0269201 100644
          if (dp >= 0.0f)
              out[m++] = *p;
          if ((dp >= 0.0f) != (dq >= 0.0f)) {
-@@ -3493,131 +6514,1492 @@ static int xf_clip_poly(const Nv2aVshOutput *in, int n, int pl,
+@@ -3493,131 +6514,1497 @@ static int xf_clip_poly(const Nv2aVshOutput *in, int n, int pl,
              if (pl == 0)
                  v->pos[3] = NV_CLIP_W;
              else
@@ -6360,7 +6389,12 @@ index fa82d87..0269201 100644
 +
 +    s_xf_o[0] = of[0] * s_gpu.aa_sx;
 +    s_xf_o[1] = of[1] * s_gpu.aa_sy;
-+    s_xf_o[2] = of[2];
++    /* The near plane is the hardware's, SET_CLIP_MIN (0x0394, a float in depth
++     * units: MinZ * the depth scale, which D3D's SetViewport sends), not
++     * c[59].z: a title without D3D's reserved constants keeps anything there.
++     * ESPN NFL 2K5's team select draws its names at depth 0 with 0.97 left in
++     * c[59].z by the menu's 3D studio, and lost them. */
++    memcpy(&s_xf_o[2], &s_reg[0x0394 / 4], sizeof(float));
 +}
 +
 +/* Transforming a batch's vertices.
@@ -7668,7 +7702,7 @@ index fa82d87..0269201 100644
      xf_set_viewport();
      {
          const VertexAttr *tc = texcoord_attr();
-@@ -3703,6 +8085,52 @@ static void raster_batch_program(void)
+@@ -3703,6 +8090,52 @@ static void raster_batch_program(void)
                          s_xf[i].pos[3]);
          }
      }
@@ -7721,7 +7755,7 @@ index fa82d87..0269201 100644
      for (i = 0; i < NV2A_VSH_INPUTS; i++) {
          const VertexAttr *at = &s_gpu.attr[i];
          uint32_t f = at->type | (at->size << 4) | (i << 8), j;
-@@ -3716,39 +8144,118 @@ static void raster_batch_program(void)
+@@ -3716,39 +8149,118 @@ static void raster_batch_program(void)
      if (s_gpu.texs[0].valid)
          note_texture_use();
  
@@ -7849,7 +7883,7 @@ index fa82d87..0269201 100644
      /* The batch's triangles, all at once (see xf_queue_push). */
      xf_queue_flush();
      if (backend_draws())
-@@ -3761,10 +8268,42 @@ static void raster_batch(void)
+@@ -3761,10 +8273,42 @@ static void raster_batch(void)
      uint32_t before = s_gpu.tris_drawn;
      int textured = 0;
  
@@ -7894,7 +7928,7 @@ index fa82d87..0269201 100644
          return;
      }
      if (!batch_is_screen_space()) {
-@@ -3834,6 +8373,7 @@ static void raster_batch(void)
+@@ -3834,6 +8378,7 @@ static void raster_batch(void)
      default:
          break;                             /* points and lines: not yet */
      }
@@ -7902,7 +7936,7 @@ index fa82d87..0269201 100644
      if (backend_draws())
          backend_flush(textured);
  
-@@ -3906,6 +8446,8 @@ static int exec_verbose(void)
+@@ -3906,6 +8451,8 @@ static int exec_verbose(void)
      return on;
  }
  
@@ -7911,7 +7945,7 @@ index fa82d87..0269201 100644
  static void draw_primitive(void)
  {
      float v[4];
-@@ -3914,7 +8456,7 @@ static void draw_primitive(void)
+@@ -3914,7 +8461,7 @@ static void draw_primitive(void)
      if (!s_gpu.prim || !s_gpu.idx_count)
          return;
      s_gpu.draws++;
@@ -7920,7 +7954,7 @@ index fa82d87..0269201 100644
          fprintf(stderr, "  [GPU] draw #%u\n", s_gpu.draws);
      s_gpu.verts += s_gpu.idx_count;
  
-@@ -4100,12 +8642,11 @@ static void draw_inline_array(void)
+@@ -4100,12 +8647,11 @@ static void draw_inline_array(void)
          uint32_t bytes;
          if (!s_gpu.attr[a].size)
              continue;
@@ -7938,7 +7972,7 @@ index fa82d87..0269201 100644
          s_gpu.attr[a].offset = off;
          off += (bytes + 3u) & ~3u;
      }
-@@ -4315,6 +8856,16 @@ static void tex_stage_method(uint32_t method, uint32_t param)
+@@ -4315,6 +8861,16 @@ static void tex_stage_method(uint32_t method, uint32_t param)
      case NV097_SET_TEXTURE_FORMAT:
          t->color = (param >> 8) & 0xFF;
          t->cube = (param >> 2) & 1;
@@ -7955,7 +7989,7 @@ index fa82d87..0269201 100644
          t->border_color = (param >> 3) & 1;    /* BORDER_SOURCE: colour */
          t->levels = (param >> 16) & 0xF;
          /* A swizzled texture carries its own dimensions here, as log2 in
-@@ -4334,6 +8885,7 @@ static void tex_stage_method(uint32_t method, uint32_t param)
+@@ -4334,6 +8890,7 @@ static void tex_stage_method(uint32_t method, uint32_t param)
           * (the border colour when FORMAT selects it, else clamped). */
          t->addr_u =  param        & 0xF;
          t->addr_v = (param >>  8) & 0xF;
@@ -7963,7 +7997,7 @@ index fa82d87..0269201 100644
          break;
      case NV097_SET_TEXTURE_CONTROL1:
          t->pitch = param >> 16;          /* linear formats only */
-@@ -4345,9 +8897,24 @@ static void tex_stage_method(uint32_t method, uint32_t param)
+@@ -4345,9 +8902,24 @@ static void tex_stage_method(uint32_t method, uint32_t param)
      case 0x1B14:                                  /* SET_TEXTURE_FILTER */
          t->filter = param;
          break;
@@ -7988,7 +8022,7 @@ index fa82d87..0269201 100644
      default:
          break;
      }
-@@ -4371,14 +8938,38 @@ static uint64_t s_vbl_moved_ns;
+@@ -4371,14 +8943,38 @@ static uint64_t s_vbl_moved_ns;
   * most of a frame. */
  static uint32_t s_walk_vbl;
  
@@ -8027,7 +8061,7 @@ index fa82d87..0269201 100644
  uint32_t nv2a_pb_exec_flip_count(void)
  {
      return *(volatile uint32_t *)&s_gpu.flips;
-@@ -4513,12 +9104,22 @@ int nv2a_pb_exec_run(uint32_t method, const uint32_t *p, uint32_t n)
+@@ -4513,12 +9109,22 @@ int nv2a_pb_exec_run(uint32_t method, const uint32_t *p, uint32_t n)
      return 1;
  }
  
@@ -8050,7 +8084,7 @@ index fa82d87..0269201 100644
          uint8_t *mem = (uint8_t *)xbox_GetMemoryOffset();
          *(volatile uint32_t *)(mem + s_sem_va) = param;
          return;
-@@ -4675,6 +9276,11 @@ void nv2a_pb_exec_method(uint32_t subch, uint32_t method, uint32_t param)
+@@ -4675,6 +9281,11 @@ void nv2a_pb_exec_method(uint32_t subch, uint32_t method, uint32_t param)
          s_gpu.rc_seen = 1;
          break;
      case 0x1E70: s_gpu.rc.stage_program = param; break;
@@ -8062,7 +8096,7 @@ index fa82d87..0269201 100644
      case 0x17F8: s_gpu.clip_plane_mode = param; break;
  
      /* Alpha test and fog. */
-@@ -4693,6 +9299,7 @@ void nv2a_pb_exec_method(uint32_t subch, uint32_t method, uint32_t param)
+@@ -4693,6 +9304,7 @@ void nv2a_pb_exec_method(uint32_t subch, uint32_t method, uint32_t param)
          s_gpu.zpass_enable = param;
          break;
      case 0x17D0: {                                /* GET_REPORT */
@@ -8070,7 +8104,7 @@ index fa82d87..0269201 100644
          /* The GPU's answer to a visibility test: 16 bytes at the report
           * DMA offset -- a timestamp, the pixel count, and 0 for "done".
           * Never written, a title polling it (D3D's GetVisibilityTestResult
-@@ -4797,6 +9404,11 @@ void nv2a_pb_exec_method(uint32_t subch, uint32_t method, uint32_t param)
+@@ -4797,6 +9409,11 @@ void nv2a_pb_exec_method(uint32_t subch, uint32_t method, uint32_t param)
           * the method and value are latched, the graphics interrupt raised,
           * and this thread stops until the title's handler acknowledges.
           * XDK 3925 needs it: its flips are queued by that handler. */
@@ -8082,7 +8116,7 @@ index fa82d87..0269201 100644
          if (param && xbox_Nv2aPgraphRaise((subch << 16) | method, param))
              xbox_Nv2aPgraphWaitAck(100);
          if (!nv2a_pb_exec_flip_pacing()) {
-@@ -4848,6 +9460,7 @@ void nv2a_pb_exec_method(uint32_t subch, uint32_t method, uint32_t param)
+@@ -4848,6 +9465,7 @@ void nv2a_pb_exec_method(uint32_t subch, uint32_t method, uint32_t param)
          /* The stall ends when the buffer being read is the one just finished.
           * There is no scanout here to wait for, so that is now; when the
           * title may go on is the flip hold's (below). */
@@ -8090,7 +8124,7 @@ index fa82d87..0269201 100644
          s_gpu.flip_read = s_gpu.flip_write;
          /* And this is a completed swap, which is what a title's own swap
           * counter counts -- see xbox_Nv2aFrameCounterFlip. */
-@@ -4902,6 +9515,7 @@ void nv2a_pb_exec_method(uint32_t subch, uint32_t method, uint32_t param)
+@@ -4902,6 +9520,7 @@ void nv2a_pb_exec_method(uint32_t subch, uint32_t method, uint32_t param)
              }
          }
          s_gpu.drawn_stale = 1;
