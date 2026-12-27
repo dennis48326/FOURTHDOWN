@@ -12,6 +12,7 @@ typedef struct {
     const char *name;           /* as a player reads it */
     const char *env;            /* "NFL": in front of the names of settings, NFL_LIVE and so on */
     const char *key_file;       /* the player's key, next to the program. Who has it is this player. */
+    int discord_only;           /* 1: no names typed by players: without a Discord account nobody signs in */
 } LiveGame;
 extern const LiveGame live_game;
 

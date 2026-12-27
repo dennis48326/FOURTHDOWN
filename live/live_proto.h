@@ -115,6 +115,7 @@ typedef struct { uint32_t req; uint64_t id; uint32_t host; uint8_t key[16], open
 typedef struct { uint32_t state; uint64_t session; uint8_t bytes, data[32]; } LvPresence;
 typedef struct { uint8_t what; uint64_t xuid; } LvFriendDo;
 typedef struct { uint8_t what; uint64_t xuid, session; } LvInviteDo;                    /* (revoke: xuid 0 = everybody) */
+/* data: what his game says of the match, bytes of it. Without any, he may be in another game: its number (u32) and its name, or 0. */
 typedef struct { uint64_t xuid; char name[16]; uint8_t gone; uint32_t state; uint64_t session; uint8_t bytes, data[32]; } LvFriendIs;
 typedef struct { uint32_t with; uint8_t key[16]; } LvMatchKey;
 typedef struct { uint32_t board; uint16_t id; uint8_t type; uint64_t value; } LvStat;

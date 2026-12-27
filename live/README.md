@@ -19,7 +19,10 @@ The code calls settings `NFL_...`; each game has its own letters there (`live_en
 
 ## A module
 
-`../src/live.inc` is NFL 2K5's, and the example. It is included in the file with the game's replaced functions, since it needs the game's
+`../src/live.inc` is NFL 2K5's, and the example. ESPN NHL 2K5's (a port of its own, not in this repository) does without matches so far: it
+is the table, the news and about twenty functions of the game.
+
+It is included in the file with the game's replaced functions, since it needs the game's
 memory at hand (the list is at the top of `live_xbox.inc`), and has:
 
 1. The few `#define`s that `live_xbox.inc` asks for, then `#include "live_xbox.inc"`.
@@ -33,8 +36,12 @@ memory at hand (the list is at the top of `live_xbox.inc`), and has:
 5. The game's own code where it needs a change: how it shows an error of ours (`LV_SAY_WRONG`), its challenges (`lv_tell`,
    `lv_told`), the way into a match (`lv_meet`, `lv_meeting`, then `net_link.h`).
 
+Try every entry of the Xbox Live menu, also those that cannot work yet: a game may miss a failure and go on waiting. (NHL 2K5 did, 30 s,
+when a match could not be opened.)
+
 As with every replaced function, the generated code must keep the game's own as `<name>_gen`: declare each as
-`extern void sub_XXXXXXXX_gen(void);` in the file the recompiler scans (`--exclude-manual`) and generate once more.
+`extern void sub_XXXXXXXX_gen(void);` in the file the recompiler scans (`--exclude-manual`) and generate once more. It finds only names of
+that form: write `sub_` and the address also for functions that are `xdk_...` in the table `find_functions.py` makes.
 
 ## A new game
 

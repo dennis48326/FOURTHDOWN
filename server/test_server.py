@@ -275,6 +275,7 @@ def main():
     news(program)
     boards(program)
     games(program)
+    hockey(program)
     limits(program)
     discord(program)
     shutil.rmtree(data, ignore_errors=True)
@@ -588,7 +589,7 @@ def boards(program):
 
 def games(program):
     """two games on one server, and the data from when there was one"""
-    NFL, NHL = 0x53450030, 0x53450032
+    NFL, NHL = 0x53450030, 0x534500FF      # (a number that no built-in game has)
     data = tempfile.mkdtemp(prefix='fourthdown-test-')
     accounts, sid = os.path.join(data, 'accounts.txt'), os.urandom(16)
     secrets = {n: os.urandom(32) for n in ('Ann', 'Ben')}
@@ -642,17 +643,20 @@ def games(program):
         stop(server)
     check('the new form of accounts.txt', open(accounts).readline() == 'fourthdown-server 2\n')
 
-    write(os.path.join(hockey, 'game.txt'), 'title 53450032\nname Hockey\nboard 7 All\nboard 8 Goals\nrating 7 1000\n')
+    write(os.path.join(hockey, 'game.txt'), 'title 534500FF\nname Hockey\nboard 7 All\nboard 8 Goals\nrating 7 1000\n')
     server = start(program, data)
     check('a game.txt with a mistake: the server does not start', server.wait(5) == 1)
-    write(os.path.join(hockey, 'game.txt'), '# a test\ntitle 53450032\nname Hockey\nboard 7 All\nboard 8 Goals\nthen 7 2\nrating 7 1000 100 400\n')
+    write(os.path.join(hockey, 'game.txt'), '# a test\ntitle 534500FF\nname Hockey\nboard 7 All\nboard 8 Goals\nthen 7 2\nrating 7 1000 100 400\n')
     server = start(program, data)
     try:
         check('the kept one is not written over', open(kept, 'rb').read() == before)
         ann, ben = player('Ann', NFL), player('Ben', NHL)
         check('with a game.txt of its own another game comes in, under the same name', ann and ben and ben.xuid == 1001 and ann.online == ben.online == 1)
         check('without the records of the first', stat(ben, 1, 2) == (0, 0) and places(ben, 7) == [] and stat(ann, 1, 2) == (1, 4))
-        check('friends see each other, not the match', ann.friends().get('Ben') == (0, 1, 0))
+        b = None
+        while (x := ann.wait(FRIEND_IS, 0.3)) is not None:
+            b = x
+        check('friends see each other, and which game it is', b and b[8:24].rstrip(b'\0') == b'Ben' and struct.unpack_from('<BIQB', b, 24) == (0, 1, 0, 0) and b[38:].rstrip(b'\0') == struct.pack('<I', NHL) + b'Hockey', b)
         opened = ben.open_match([(1, struct.pack('<q', 0))])
         ben.say(PRESENCE, struct.pack('<IQB32s', 0x13, opened[0], 4, b'abcd'))
         check('not even when it is open', ann.friends().get('Ben', (0, 1, 0)) == (0, 1, 0) and ann.search() == [] and ann.search(session=opened[0]) == [])
@@ -693,10 +697,36 @@ def games(program):
         ann = player('Ann', NFL)
         put(ann, 1, 2, 6)
         time.sleep(6)
-        check('without its game.txt its records are kept', 'stat 1000 53450032 7 65534 2 1050\n' in open(accounts).read())
+        check('without its game.txt its records are kept', 'stat 1000 534500ff 7 65534 2 1050\n' in open(accounts).read())
     finally:
         if server.poll() is None:
             stop(server)
+        shutil.rmtree(data, ignore_errors=True)
+
+
+def hockey(program):
+    """ESPN NHL 2K5: its three boards"""
+    data = tempfile.mkdtemp(prefix='fourthdown-test-')
+    server = start(program, data)
+    try:
+        cat, dan, eve = (Player(n, title=0x53450032) for n in ('Cat', 'Dan', 'Eve'))
+        for p in (cat, dan, eve):
+            p.login()
+
+        def put(p, *values):
+            p.say(STATS_PUT, b''.join(struct.pack('<IHBQ', b, i, 2 if i == 0xFFFE else 1, v) for b, i, v in values)), p.alive()
+
+        def names(board):
+            cat.say(BOARD_GET, struct.pack('<IIIBBH', 6, board, 1, 25, 1, 0xFFFE))
+            b = cat.wait(BOARD_IS)
+            return [b[11 + 33 * i + 8:11 + 33 * i + 24].split(b'\0')[0].decode() for i in range(b[10])]
+        put(cat, (2, 0xFFFE, 9), (3, 0xFFFE, 1))
+        check('hockey: nobody is in a board without a ranked match', cat.online and names(1) == names(2) == names(3) == [])
+        put(cat, (1, 1, 1), (1, 3, 1)), put(dan, (1, 1, 4), (1, 2, 1), (2, 0xFFFE, 12), (3, 0xFFFE, 2)), put(eve, (1, 1, 2), (1, 2, 2), (2, 0xFFFE, 3), (3, 0xFFFE, 6))
+        check('hockey: the wins, the goals, the fewest goals against a match', (names(1), names(2), names(3)) == (['Eve', 'Dan', 'Cat'], ['Dan', 'Cat', 'Eve'], ['Dan', 'Cat', 'Eve']), (names(1), names(2), names(3)))
+        check('hockey: no fourth board', names(4) == [])
+    finally:
+        stop(server)
         shutil.rmtree(data, ignore_errors=True)
 
 

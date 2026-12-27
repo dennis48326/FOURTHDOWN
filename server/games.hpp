@@ -4,13 +4,16 @@
 #include <cstdint>
 #include <iosfwd>
 #include <map>
+#include <set>
 #include <string>
 
 struct Game {
   uint32_t title = 0;                      // the Xbox's number for it (default.xbe has it)
   std::string folder, name;                // folder: games/<this> in the data folder
   std::map<uint32_t, std::string> boards;  // leaderboards, by the game's number
-  uint16_t matches = 1;                    // the value of each that counts ranked matches
+  uint16_t matches = 1;                    // the value of each that counts ranked matches,
+  uint32_t matches_board = 0;              // or of this board alone, for all of them
+  std::set<uint32_t> least;                // boards where less is better: by how many a match
   uint32_t then_board = 0;                 // among equals, more of this value comes first
   uint16_t then_value = 0;
   uint32_t rated = 0;                      // the board that goes by a rating made here (0 = none):

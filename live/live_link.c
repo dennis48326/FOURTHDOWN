@@ -349,7 +349,9 @@ void ll_explain_why(int why, char *text, int room)
     case LV_NO_ADDRESS: snprintf(text, room, "The server was not found (%s). Is this PC connected to the internet?", L.address); break;
     case LV_OTHER_VERSION: snprintf(text, room, "The server is of another version than this port."); break;
     case LV_NAME_TAKEN: snprintf(text, room, "The name %s belongs to somebody else on this server. Choose another one on the launcher's ONLINE page.", L.name); break;
-    case LV_BAD_NAME: snprintf(text, room, "The server does not take the name %s. Choose another one on the launcher's ONLINE page.", L.name); break;
+    case LV_BAD_NAME:
+        if (!L.name[0]) { snprintf(text, room, "The server has its Discord sign-in switched off, so nobody can sign in. Try again later."); break; }
+        snprintf(text, room, "The server does not take the name %s. Choose another one on the launcher's ONLINE page.", L.name); break;
     case LV_NO_ACCOUNT: snprintf(text, room, "%s, your key for playing online, cannot be read or written.", live_game.key_file); break;
     case LV_CLOSED: snprintf(text, room, "This server takes no new players."); break;
     case LV_FULL: snprintf(text, room, "The server is full."); break;

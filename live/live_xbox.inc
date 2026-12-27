@@ -64,6 +64,7 @@ static struct {
     unsigned told_in, told_out;
     LvMatchKey key;
     int have_key;
+    int nameless;                       /* no name yet: only a Discord account will do */
     uint32_t with;                      /* whom we are to meet, */
     ULONGLONG until;                    /* and until when we try */
     char paper[LV_NEWS_ROOM + 1];       /* the server's latest news */
@@ -81,7 +82,7 @@ static int live_on(void)
             int i, n = 0;
             snprintf(s_lv.server, sizeof s_lv.server, "%s", server);
             for (i = 0; name && name[i] && n < 15; ++i) if (name[i] > 32 && name[i] < 127) s_lv.name[n++] = name[i];
-            if (!n) strcpy(s_lv.name, "Player");
+            if (!n) { strcpy(s_lv.name, "Player"); s_lv.nameless = live_game.discord_only; }
         }
     }
     return s_lv.server[0] != 0;
@@ -195,10 +196,20 @@ static void lv_friend(const LvFriendIs *f)
     if (i == s_lv.friend_count) { if (i == 100) return; ++s_lv.friend_count; }
     s_lv.friends[i] = *f;
     s_lv.friends[i].name[15] = 0;
+    if (!f->bytes) s_lv.friends[i].data[31] = 0;
     was = f->state & ~was;
     if (was & LV_GOT_REQUEST) s_lv.news |= 1;
     if (was & LV_GOT_INVITE) s_lv.news |= 4;
     if (was & (LV_INVITE_YES | LV_INVITE_NO)) s_lv.news |= 8;
+}
+
+/* The game he is in, 0 = none. */
+static uint32_t lv_friend_title(const LvFriendIs *f)
+{
+    uint32_t title = 0;
+    if (!(f->state & LV_IS_ONLINE)) return 0;
+    if (!f->bytes) memcpy(&title, f->data, 4);
+    return title ? title : live_game.title;
 }
 
 /* What the server has said since. */
@@ -320,8 +331,8 @@ static void lv_XOnlineLogon(void)                 /* users, services, how many, 
     s_lv.friends_new = s_lv.friends_end = 0;
     s_lv.news = 0;
     s_lv.paper_bytes = 0;
-    live_log("signing in to %s as %s\n", s_lv.server, s_lv.name);
-    if (!ll_open(s_lv.server, live_game.title, s_lv.name, live_game_play)) { MEM32(LV_ARG(4)) = 0; LV_DONE(0x80151000u, 5); return; }
+    live_log("signing in to %s as %s\n", s_lv.server, s_lv.nameless ? "the PC's Discord account" : s_lv.name);
+    if (!ll_open(s_lv.server, live_game.title, s_lv.nameless ? "" : s_lv.name, live_game_play)) { MEM32(LV_ARG(4)) = 0; LV_DONE(0x80151000u, 5); return; }
     lv_begin(LT_LOGON, 0, LV_ARG(4));
     LV_DONE(0, 5);
 }
@@ -617,7 +628,7 @@ static void lv_XOnlineFriendsGetLatest(void)                 /* user, room for h
         MEM32(at + 0x1C) = f->state;
         memcpy((void *)XBOX_PTR(at + 0x20), &f->session, 8);
         memcpy((void *)XBOX_PTR(at + 0x28), &f->session, 8);
-        MEM32(at + 0x30) = f->state & LV_IS_ONLINE ? live_game.title : 0;
+        MEM32(at + 0x30) = lv_friend_title(f);
         MEM8(at + 0x34) = min(f->bytes, 32);
         memcpy((void *)XBOX_PTR(at + 0x35), f->data, 32);
     }
@@ -673,6 +684,9 @@ static void lv_XOnlineFriendsGetTitleName(void)                 /* a game's name
 {
     const char *name = live_game.name;
     uint32_t i;
+    if (LV_ARG(0) != live_game.title)
+        for (i = 0; i < (uint32_t)s_lv.friend_count; ++i)
+            if (lv_friend_title(&s_lv.friends[i]) == LV_ARG(0)) name = (const char *)s_lv.friends[i].data + 4;
     for (i = 0; i <= strlen(name) && i < LV_ARG(2); ++i) MEM16(LV_ARG(3) + 2 * i) = (uint8_t)name[i];
     LV_DONE(0, 4);
 }

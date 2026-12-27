@@ -1,0 +1,16 @@
+# ESPN NHL 2K5, for the server (README.md, "Games"). The numbers of boards and values are the game's own.
+title 53450032
+name ESPN NHL 2K5
+
+board 1 Overall
+board 2 Offense
+board 3 Defense
+
+# board 1's value 1 counts the ranked matches, for all of them: the game does not send it for the other two
+matches 1 1
+# among equals, more of this comes first: board 1, value 2, the wins
+then 1 2
+# board 1 goes by a rating as in chess, made here: the same as in ESPN NFL 2K5
+rating 1 32000 640 8000
+# board 2 goes by the goals so far. For board 3 the game sends the goals against: the fewest a match come first
+least 3

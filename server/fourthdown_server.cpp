@@ -484,7 +484,10 @@ void show_now(Client& to, const Account& f) {
         m.state |= c->presence.state & (LV_IS_PLAYING | LV_IS_VOICE | LV_IS_JOINABLE);
         m.session = c->presence.session;
         m.bytes = c->presence.bytes;
-        std::memcpy(m.data, c->presence.data, sizeof m.data);
+        std::memcpy(m.data, c->presence.data, std::min<size_t>(m.bytes, sizeof m.data));
+      } else {
+        std::memcpy(m.data, &c->game->title, 4);
+        std::snprintf(reinterpret_cast<char*>(m.data + 4), sizeof m.data - 4, "%s", c->game->name.c_str());
       }
       if (!same_game(to, *c)) m.state &= ~u32(LV_IS_JOINABLE);
     }
@@ -915,6 +918,7 @@ int64_t rating(const Account& a, const Game& g, u32 board) {
   const int64_t r = value_of(a, g, board, LV_STAT_RATING);
   return board == g.rated && !r ? g.first : r;
 }
+int64_t matches_of(const Account& a, const Game& g, u32 board) { return value_of(a, g, g.matches_board ? g.matches_board : board, g.matches); }
 const std::vector<u64>& board(Played& g, u32 which) {
   static const std::vector<u64> none;
   if (!g.boards.count(which)) return none;
@@ -922,10 +926,12 @@ const std::vector<u64>& board(Played& g, u32 which) {
   struct Row { int64_t rating, then, matches; const Account* a; };
   std::vector<Row> rows;
   for (const auto& [x, a] : g_accounts)
-    if (const int64_t n = value_of(*a, g, which, g.matches); n > 0 && !g_banned.count(lower(a->name)))
+    if (const int64_t n = matches_of(*a, g, which); n > 0 && !g_banned.count(lower(a->name)))
       rows.push_back({rating(*a, g, which), g.then_board ? value_of(*a, g, g.then_board, g.then_value) : 0, n, a.get()});
-  std::sort(rows.begin(), rows.end(), [](const Row& a, const Row& b) {
-    return a.rating != b.rating ? a.rating > b.rating : a.then != b.then ? a.then > b.then : a.matches != b.matches ? a.matches < b.matches : a.a->xuid < b.a->xuid;
+  const bool least = g.least.count(which);
+  std::sort(rows.begin(), rows.end(), [least](const Row& a, const Row& b) {
+    if (least) if (const double x = double(a.rating) / a.matches, y = double(b.rating) / b.matches; x != y) return x < y;
+    return !least && a.rating != b.rating ? a.rating > b.rating : a.then != b.then ? a.then > b.then : a.matches != b.matches ? a.matches < b.matches : a.a->xuid < b.a->xuid;
   });
   std::vector<u64> sorted;
   for (const Row& r : rows) sorted.push_back(r.a->xuid);
@@ -938,7 +944,7 @@ Stat stat_of(const Account& a, Played& g, u32 which, uint16_t id) {
     const auto i = std::find(b.begin(), b.end(), a.xuid);
     return i == b.end() ? Stat{0, 0} : Stat{1, u64(i - b.begin() + 1)};
   }
-  if (id == LV_STAT_RATING && g.rated && which == g.rated) return value_of(a, g, which, g.matches) > 0 ? Stat{2, u64(rating(a, g, which))} : Stat{0, 0};
+  if (id == LV_STAT_RATING && g.rated && which == g.rated) return matches_of(a, g, which) > 0 ? Stat{2, u64(rating(a, g, which))} : Stat{0, 0};
   const auto t = a.stats.find(g.title);
   if (t == a.stats.end()) return {0, 0};
   const auto i = t->second.find({which, id});
@@ -1354,6 +1360,11 @@ int main(int argc, char** argv) {
 #endif
   log("%s: UDP port %d, %zu known player%s%s", g_opt.name.c_str(), g_opt.port, g_accounts.size(), g_accounts.size() == 1 ? "" : "s", g_opt.closed ? ", no new ones" : "");
   for (const auto& [t, g] : g_games) log("for %s (%s, games/%s)", g.name.c_str(), hex32(t).c_str(), g.folder.c_str());
+  if (!g_opt.discord) {
+    std::error_code e;
+    log("NO DISCORD SIGN-IN: there is no discord.txt in %s", std::filesystem::absolute(g_opt.data, e).string().c_str());
+    if (std::filesystem::exists(file("discord.txt.txt"), e)) log("(there is a discord.txt.txt: take the second .txt off its name)");
+  }
   if (g_opt.discord) {
     discord_start(g_opt.discord, secret);
     log("players sign in with Discord (app %llu)", (unsigned long long)g_opt.discord);

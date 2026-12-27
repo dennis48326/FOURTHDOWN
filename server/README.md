@@ -46,12 +46,13 @@ Only friends: let everybody sign in once, then start the server with `--closed`.
 
 As on Xbox Live, a player is the same in every game: one name, one key or Discord account, one list of friends, one ban. Each game has its own
 records, leaderboards, open matches and news. A player can be signed in to one game at a time. Friends in another game are
-shown as online; an invitation waits until the friend is in the game it is for.
+shown as online there; an invitation waits until the friend is in the game it is for.
 
 A game says at the sign-in which one it is, by the number the Xbox gave it (the title id in its `default.xbe`). Games the server does
 not know are refused. It knows:
 
-- those in `server/games` here: a folder with a `game.txt` for each, built into the program. For now ESPN NFL 2K5 (`nfl2k5`).
+- those in `server/games` here: a folder with a `game.txt` for each, built into the program. For now ESPN NFL 2K5 (`nfl2k5`)
+  and ESPN NHL 2K5 (`nhl2k5`; no matches there yet).
 - those in `games` in the data folder, in the same form: `server_data/games/<any name>/game.txt`. That needs no new server, only a
   restart. One with the number of a built-in game takes its place.
 
@@ -62,7 +63,8 @@ What `game.txt` can say (a line each, `#` for remarks; `server/games/nfl2k5/game
 | `title 53450030` | the game's number, needed |
 | `name ESPN NFL 2K5` | its name, needed |
 | `board 1 NFL Overall` | a leaderboard: the game's number for it, and a name for people. It is sorted by value 0xFFFE |
-| `matches 1` | the value of each board that counts ranked matches (1 if not given) |
+| `matches 1` | the value of each board that counts ranked matches (1 if not given). `matches 1 1`: value 1 of board 1 counts them for all boards |
+| `least 3` | board 3 has something of which less is better (goals against): the fewest a match come first |
 | `then 1 2` | among equals, more of board 1's value 2 comes first |
 | `rating 1 32000 640 8000` | board 1 goes by a rating made by the server: the first one, the step, the width. In chess they are 1600, 32 and 400 |
 
@@ -89,12 +91,13 @@ instead of the common one.
 
 ## Leaderboards
 
-For ESPN NFL 2K5. In the game under XBOX LIVE, ONLINE DESK, LEADERBOARDS: NFL Overall, Passing, Rushing, Defense, Special Teams. There is nothing to
-set up. A player is in them after the first ranked match; matches from before this version count too.
+In both games under XBOX LIVE, ONLINE DESK, LEADERBOARDS. NFL 2K5: NFL Overall, Passing, Rushing, Defense, Special Teams. NHL 2K5: Overall, Offense,
+Defense (empty until matches work there). There is nothing to set up. A player is in them after the first ranked match; matches from before this version count too.
 
-- NFL Overall goes by a rating, as in chess: beating a stronger player brings more than beating a weaker one. Everybody starts with the
+- Overall goes by a rating, as in chess: beating a stronger player brings more than beating a weaker one. Everybody starts with the
   same, and matches count for it from this version on; among equal ratings, the one with more wins is first.
-- The others go by yards or by the game's own points for the matches so far.
+- In NFL 2K5 the others go by yards or by the game's own points for the matches so far; in NHL 2K5 Offense goes by goals, Defense by the
+  fewest goals against a match.
 - Both need this version: with an older server the page stays empty, and an older game does not send how a match changes the rating.
 - Names in `banned.txt` are not in them. If the server is restarted during a match, that match does not change the ratings.
 
@@ -114,6 +117,9 @@ Once, by whoever runs the server:
 
 5. Start the server with the address that players enter: `fourthdown-server.exe --address play.example.com`. It then says "players
    sign in with Discord". Your own PC at home has to enter that name too when it signs in; or add its address: `--address play.example.com,192.168.1.20`.
+
+If it says "NO DISCORD SIGN-IN" instead, the file is not where it looks; the line names the folder. Without `--data` that is `server_data` in the
+folder the server is *started* in. Windows hides endings: `discord.txt` may really be `discord.txt.txt`.
 
 The client secret is the server's password at Discord. Keep it out of messages, screenshots and repositories. If somebody has seen it, make a new
 one on the same page. No bot, no website, no certificate and no open web port are needed.

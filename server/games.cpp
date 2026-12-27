@@ -18,13 +18,20 @@ bool read_game(std::istream& from, Game& g, std::string& why) {
     else if (what == "board") {
       uint32_t n = 0;
       good = bool(s >> n) && n && !(g.boards[n] = rest()).empty();
-    } else if (what == "matches") good = bool(s >> g.matches);
-    else if (what == "then") good = bool(s >> g.then_board >> g.then_value);
+    } else if (what == "matches") {
+      good = bool(s >> g.matches);
+      if (good && !(s >> std::ws).eof()) good = bool(s >> g.matches_board) && g.matches_board;
+    } else if (what == "least") {
+      uint32_t n = 0;
+      good = bool(s >> n) && n;
+      g.least.insert(n);
+    } else if (what == "then") good = bool(s >> g.then_board >> g.then_value);
     else if (what == "rating") good = bool(s >> g.rated >> g.first >> g.step >> g.width) && g.rated && g.first > 0 && g.step > 0 && g.width > 0;
     else good = false;
     if (!good) { why = "line " + std::to_string(at) + ": " + line; return false; }
   }
   if (!g.title || g.name.empty()) { why = "it needs a title and a name"; return false; }
   if (g.rated && !g.boards.count(g.rated)) { why = "the rating is for a board that is not in it"; return false; }
+  if (g.least.count(g.rated)) { why = "a board with a rating cannot go by the least"; return false; }
   return true;
 }
