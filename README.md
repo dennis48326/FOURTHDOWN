@@ -45,7 +45,7 @@ The commands are for PowerShell.
        cmake --build build --config RelWithDebInfo --parallel --target nfl2k5
 
 5. Start `build/RelWithDebInfo/nfl2k5.exe` and choose the `game_files` folder on the launcher's GAME page. A folder or
-   junction named `game` next to the exe is found by itself.
+   junction named `game` next to the exe is found by itself. (The launcher can also unpack the disc image itself: see below.)
 
 `analysis/ghidra_names.json` holds the names Ghidra gave 230 of the C runtime's functions, so Ghidra is not needed.
 
@@ -97,6 +97,14 @@ cut short: leave saving screens first. `--no-launcher` skips it; scripted runs (
 `NFL_WINDOW_SHOT=<frame>:<bmp>[|<frame>:<bmp>..]` (the window as shown, up to 8),
 `NFL_SLOW_SHOT=<ms>:<prefix>` (the first 4 frames whose GPU span passed <ms>), `NFL_PRESENT_SYNC=1`
 (present waiting for vsync, as before 2026-12-22), `NFL_ESCAPE_AT=<frame>` (an Escape press).
+
+### From a disc image
+
+The launcher takes the disc's image itself (`src/disc_image.inc`): on the GAME page, CHOOSE DISC IMAGE (or drop the file on
+the window), then UNPACK. It is unpacked once (6.3 GB) into `game` beside the exe, or ANOTHER FOLDER, and the game runs from
+there; the image isn't needed any more. An `.iso` of the game partition alone and one of the whole disc both work; `.zip`,
+`.7z`, `.cso` don't. Only the original North American release is accepted, as an image or as a folder: the program is made
+from that one's code (`check_xbe`). Test: `NFL_LAUNCHER_IMAGE=<iso>`, as if dropped on the window.
 
 ## Layout
 

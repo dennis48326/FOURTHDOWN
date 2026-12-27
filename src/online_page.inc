@@ -195,7 +195,7 @@ void page_online(Launcher& l) {
   ImGui::EndDisabled();
   ImGui::SameLine();
   ImGui::TextColored(kGreyDim, theirs ? "Your Discord name" : "The other player sees it");
-  const bool ready = l.game.ok && s.online_name[0];
+  const bool ready = l.game.ok && !l.unpack.running && s.online_name[0];
 
   theirs = server_account(s, label);
   if (theirs || ld_state() == LD_NAMES) {

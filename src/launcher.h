@@ -85,7 +85,8 @@ const char *nfl_designer_team(const char *code);
  * NFL_LAUNCHER_TEST=<seconds>[:<page 0-5>] (testing): that page, KICKOFF by
  * itself after that time; NFL_LAUNCHER_SHOT=<file.bmp>: its last frame.
  * NFL_LAUNCHER_MOUSE="<ms>:<move|down|up>:<x>:<y>,...", "<ms>:type:<text>"
- * and "<ms>:shot:<file.bmp>": a scripted mouse (client pixels). */
+ * and "<ms>:shot:<file.bmp>": a scripted mouse (client pixels).
+ * NFL_LAUNCHER_IMAGE=<iso>: as if dropped on the window. */
 int nfl_launcher_run(NflSettings *s);
 
 #ifdef __cplusplus

@@ -528,7 +528,7 @@ static int run_game(void)
         if (!load_xbe(xbe_path, &xbe_data, &xbe_size)) {
             char msg[1400];
             snprintf(msg, sizeof msg, "Could not load %s.\n\n"
-                     "Start nfl2k5.exe --launcher and choose the folder with the "
+                     "Start nfl2k5.exe --launcher and choose the disc image or the folder with the "
                      "game's files (default.xbe and the folders beside it).", xbe_path);
             MessageBoxA(NULL, msg, "ESPN NFL 2K5", MB_ICONERROR);
             return 1;
