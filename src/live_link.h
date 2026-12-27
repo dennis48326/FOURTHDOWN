@@ -11,9 +11,9 @@ extern "C" {
 
 typedef enum { LL_OFF, LL_CALLING, LL_ON, LL_FAILED } LlState;
 
-/* server "address[:port]"; name: 15 letters at most; play: what two games need to have in common, asked for in the
+/* server "address[:port]"; title: which game (its Xbox title id); name: 15 letters at most; play: what two games need to have in common, asked for in the
  * thread, since it reads files. The player's secret is in a file next to the program, made here when there is none. */
-int ll_open(const char *server, const char *name, void (*play)(uint32_t play[3]));
+int ll_open(const char *server, uint32_t title, const char *name, void (*play)(uint32_t play[3]));
 void ll_close(void);                                    /* signs out */
 LlState ll_state(void);
 int ll_secret(uint8_t secret[32]);                       /* the player's, from the file; made when there is none. 0 = no */

@@ -292,6 +292,8 @@ void sub_00499D2B(void)
 
 /* ---- signing in ---- */
 
+#define LV_TITLE 0x53450030u            /* ESPN NFL 2K5: the title id in default.xbe */
+
 static void lv_play(uint32_t play[3])   /* (in live_link.c's thread) */
 {
     NlPlayer me;
@@ -323,7 +325,7 @@ void xdk_XOnlineLogon(void)                 /* users, services, how many, event,
     s_lv.news = 0;
     s_lv.paper_bytes = 0;
     np_log("signing in to %s as %s\n", s_lv.server, s_lv.name);
-    if (!ll_open(s_lv.server, s_lv.name, lv_play)) { MEM32(LV_ARG(4)) = 0; LV_DONE(0x80151000u, 5); return; }
+    if (!ll_open(s_lv.server, LV_TITLE, s_lv.name, lv_play)) { MEM32(LV_ARG(4)) = 0; LV_DONE(0x80151000u, 5); return; }
     lv_begin(LT_LOGON, 0, LV_ARG(4));
     LV_DONE(0, 5);
 }

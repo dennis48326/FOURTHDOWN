@@ -1,7 +1,8 @@
-// The meeting point for online matches: what Xbox Live did for the game (README.md here). It knows the players' names, their
+// The meeting point for online matches: what Xbox Live did for the games (README.md here). It knows the players' names, their
 // friends and records, keeps the list of open matches, passes challenges and invitations on, and brings two PCs together
 // for a match. The match itself runs between the two PCs; only when they cannot reach each other its packets go through here.
-// One UDP port, one thread, no game files. Windows and Linux.
+// One UDP port, one thread, no game files. Windows and Linux. What is particular to a game is in games/ (games.hpp); names, friends
+// and bans are the same for all of them, records, leaderboards, matches and news are apart.
 #include <algorithm>
 #include <chrono>
 #include <csignal>
@@ -19,6 +20,7 @@
 #include <set>
 #include <sstream>
 #include <string>
+#include <tuple>
 #include <vector>
 #ifdef _WIN32
 #ifndef NOMINMAX
@@ -40,6 +42,7 @@ using Socket = SOCKET;
 using Socket = int;
 #endif
 #include "discord.hpp"
+#include "games.hpp"
 #include "live_proto.h"
 
 namespace fs = std::filesystem;
@@ -50,8 +53,9 @@ using Bytes = std::vector<u8>;
 
 namespace {
 
-constexpr u32 kMatchMagic = 0x4B354E46;    // "FN5K": the packets of a match (net_link.c), passed on when need be
+constexpr u32 kMatchMagic = 0x4B354E46;    // "FN5K": the packets of a match (net_link.c), of any game, passed on when need be
 constexpr u64 kXuidBase = 0x0009000000000000ull;
+constexpr u32 kFirstTitle = 0x53450030;    // ESPN NFL 2K5: who does not say which game, and the records from when there was no other
 constexpr u64 kSilence = 40000;            // ms without a word: gone
 constexpr u64 kMatchIdle = 60000;
 constexpr size_t kFriends = 100, kStats = 400, kSessionAttrs = 1000, kCallers = 50000;
@@ -127,6 +131,7 @@ struct Bucket {
 // ---- What is kept ----------------------------------------------------------------------------------------
 
 struct Stat { u8 type; u64 value; };
+using Stats = std::map<std::pair<u32, uint16_t>, Stat>;      // by board and value
 struct Account {
   u64 xuid = 0;
   std::string name;
@@ -135,7 +140,7 @@ struct Account {
   std::vector<Bytes> keys;                 // with Discord: the verifiers of his PCs, the newest last
   long day = 0;                            // last here (days since 1970)
   std::set<u64> friends, asked, blocked;   // asked: requests of his that wait for an answer
-  std::map<std::pair<u32, uint16_t>, Stat> stats;
+  std::map<u32, Stats> stats;              // by game
 };
 
 std::map<u64, std::unique_ptr<Account>> g_accounts;
@@ -154,12 +159,13 @@ long today() { return long(std::time(nullptr) / 86400); }
 Account* account(u64 xuid) { auto i = g_accounts.find(xuid); return i == g_accounts.end() ? nullptr : i->second.get(); }
 Bytes who_is(const Bytes& verifier) { Bytes w(16); lv_who(verifier.data(), w.data()); return w; }
 fs::path file(const char* name) { return fs::path(g_opt.data) / name; }
+std::string hex32(u32 v) { char t[9]; std::snprintf(t, sizeof t, "%08x", v); return t; }
 
 bool save() {
   const fs::path to = file("accounts.txt"), tmp = file("accounts.tmp");
   {
     std::ofstream f(tmp, std::ios::trunc | std::ios::binary);
-    f << "fourthdown-server 1\nid " << hex(g_id, 16) << "\nnext " << g_next << "\n";
+    f << "fourthdown-server 2\nid " << hex(g_id, 16) << "\nnext " << g_next << "\n";
     for (const auto& [x, a] : g_accounts) {
       f << "player " << x << " " << hex(a->verifier, 32) << " " << a->day << " " << a->name << "\n";
       if (a->discord) f << "discord " << x << " " << a->discord << "\n";
@@ -167,7 +173,8 @@ bool save() {
       for (u64 o : a->friends) f << "friend " << x << " " << o << "\n";
       for (u64 o : a->asked) f << "asked " << x << " " << o << "\n";
       for (u64 o : a->blocked) f << "blocked " << x << " " << o << "\n";
-      for (const auto& [k, s] : a->stats) f << "stat " << x << " " << k.first << " " << k.second << " " << int(s.type) << " " << s.value << "\n";
+      for (const auto& [t, all] : a->stats)
+        for (const auto& [k, s] : all) f << "stat " << x << " " << hex32(t) << " " << k.first << " " << k.second << " " << int(s.type) << " " << s.value << "\n";
     }
     f << "end\n";
     f.flush();
@@ -190,7 +197,8 @@ bool load() {
   std::ifstream f(from, std::ios::binary);
   std::string line, what;
   bool whole = false;
-  if (!std::getline(f, line) || line != "fourthdown-server 1") return false;
+  if (!std::getline(f, line) || (line != "fourthdown-server 2" && line != "fourthdown-server 1")) return false;
+  const bool old = line.back() == '1';      // from when NFL 2K5 was the only game
   while (std::getline(f, line)) {
     std::istringstream s(line);
     u64 x = 0, o = 0;
@@ -218,12 +226,61 @@ bool load() {
       s >> x >> o;
       if (Account* a = account(x)) (what == "friend" ? a->friends : what == "asked" ? a->asked : a->blocked).insert(o);
     } else if (what == "stat") {
-      u32 board; int id, type; u64 value;
-      s >> x >> board >> id >> type >> value;
-      if (Account* a = account(x); a && s) a->stats[{board, uint16_t(id)}] = {u8(type), value};
+      u32 title = kFirstTitle, board; int id, type; u64 value;
+      s >> x;
+      if (!old) s >> std::hex >> title >> std::dec;
+      s >> board >> id >> type >> value;
+      if (Account* a = account(x); a && s) a->stats[title][{board, uint16_t(id)}] = {u8(type), value};
     }
   }
+  if (whole && old) {                      // the older program could not read what we write: it is kept for that
+    const fs::path kept = file("accounts-before-games.txt");
+    if (!fs::exists(kept)) fs::copy_file(from, kept, e);
+    if (e) { log("cannot write %s: %s", kept.string().c_str(), e.message().c_str()); return false; }
+    log("accounts.txt is changed to the new form, for several games; %s is how it was", kept.string().c_str());
+    g_dirty = true;
+  }
   return whole;
+}
+
+// ---- The games ---------------------------------------------------------------------------------------------
+
+struct NewsFile {
+  fs::path path;
+  fs::file_time_type last{};
+  bool here = false;
+  std::string text;
+};
+struct Played : Game {                     // a game, and what goes on in it
+  NewsFile own;
+  std::string news;                        // what its players are shown
+  std::map<u32, std::vector<u64>> sorted;  // leaderboards; made again after a change
+};
+std::map<u32, Played> g_games;             // by title
+void sort_again() { for (auto& [t, g] : g_games) g.sorted.clear(); }
+
+bool load_games() {
+  const auto add = [](std::istream& f, const std::string& folder, const std::string& what) {
+    Played g;
+    std::string why;
+    g.folder = folder;
+    if (!read_game(f, g, why)) { std::printf("%s cannot be used. %s\n", what.c_str(), why.c_str()); return false; }
+    g_games[g.title] = std::move(g);
+    return true;
+  };
+  std::error_code e;
+  for (const BuiltInGame* b = kBuiltInGames; b->folder; ++b) {
+    std::istringstream f(b->text);
+    if (!add(f, b->folder, b->folder)) return false;
+    fs::create_directories(file("games") / b->folder, e);          // (a place for its news)
+  }
+  for (const auto& d : fs::directory_iterator(file("games"), e)) {
+    const fs::path p = d.path() / "game.txt";
+    std::ifstream f(p, std::ios::binary);
+    if (f && !add(f, d.path().filename().string(), p.string())) return false;
+  }
+  for (auto& [t, g] : g_games) g.own.path = file("games") / g.folder / "latestnews.txt";
+  return true;
 }
 
 // banned.txt in the data folder: a name a line. Read again when it changes.
@@ -244,8 +301,9 @@ bool load_banned() {
   return true;
 }
 
-// latestnews.txt in the data folder: what the game shows after the sign-in and under LATEST NEWS. Read again when it changes.
-std::string g_news;
+// latestnews.txt: what the game shows after the sign-in and under LATEST NEWS. The one in the game's own folder (games/nfl2k5), or
+// else the one in the data folder, for all games. Read again when it changes.
+NewsFile g_news;
 std::string plain(const std::string& in) {     // as the game's lettering has it; the file as Notepad writes it
   std::u32string u;
   if (in.size() >= 2 && u8(in[0]) == 0xFF && u8(in[1]) == 0xFE) {
@@ -276,25 +334,41 @@ std::string plain(const std::string& in) {     // as the game's lettering has it
   const size_t from = out.find_first_not_of('\n'), to = out.find_last_not_of(" \n");
   return to == std::string::npos ? "" : out.substr(from, to + 1 - from);
 }
-bool load_news() {
-  static fs::file_time_type last;
+bool load_news(NewsFile& n) {
   std::error_code e;
-  const auto t = fs::last_write_time(file("latestnews.txt"), e);
-  if (e) { const bool had = !g_news.empty(); g_news.clear(); last = {}; if (had) log("latestnews.txt is gone: no news"); return had; }
-  if (t == last) return false;
-  std::ifstream f(file("latestnews.txt"), std::ios::binary);
+  const auto t = fs::last_write_time(n.path, e);
+  if (e) {
+    const bool had = n.here;
+    if (had) log("%s is gone", n.path.string().c_str());
+    n = {n.path};
+    return had;
+  }
+  if (n.here && t == n.last) return false;
+  std::ifstream f(n.path, std::ios::binary);
   if (!f) return false;                    // (just being written: the next second)
-  last = t;
   std::string all(65536, 0);
   f.read(all.data(), std::streamsize(all.size()));
   all.resize(size_t(f.gcount()));
-  std::string n = plain(all);
-  const bool cut = n.size() > LV_NEWS_ROOM;
-  if (cut) n.resize(LV_NEWS_ROOM);
-  if (n == g_news) return false;
-  g_news = n;
-  log("latestnews.txt: %zu letters%s", n.size(), cut ? ", the rest is too much for the game's page" : "");
-  return true;
+  all = plain(all);
+  const bool cut = all.size() > LV_NEWS_ROOM, same = n.here && all == n.text;
+  if (cut) all.resize(LV_NEWS_ROOM);
+  n.here = true;
+  n.last = t;
+  n.text = all;
+  if (!same) log("%s: %zu letters%s", n.path.string().c_str(), all.size(), cut ? ", the rest is too much for the game's page" : "");
+  return !same;
+}
+// The games whose news have changed.
+std::set<const Played*> load_news() {
+  std::set<const Played*> changed;
+  g_news.path = file("latestnews.txt");
+  load_news(g_news);
+  for (auto& [t, g] : g_games) {
+    load_news(g.own);
+    const std::string& now = (g.own.here ? g.own : g_news).text;
+    if (now != g.news) { g.news = now; changed.insert(&g); }
+  }
+  return changed;
 }
 
 // discord.txt in the data folder: "id <number>" and "secret <text>", from Discord's page for the app. No file: names and keys only.
@@ -326,17 +400,18 @@ struct Session {
 struct Client {
   LvPipe pipe;
   Account* a = nullptr;
+  Played* game = nullptr;
   sockaddr_in at{};
   u32 id = 0, play[3] = {};
   u8 nonce[16] = {};
   LvPresence presence{};
   Session session;                         // id 0 = none
   Bucket messages;
-  bool paper = false;                      // latestnews.txt is to be sent
+  bool paper = false;                      // the news are to be sent
   std::set<u64> news;                      // friends whose state he has not been told yet
   bool gone = false;
 };
-struct Invite { u64 from, to, session; u32 state; };   // state: LV_INVITE_YES, LV_INVITE_NO, 0 = no answer yet
+struct Invite { u64 from, to, session; u32 state; const Played* game; };   // state: LV_INVITE_YES, LV_INVITE_NO, 0 = no answer yet
 
 std::map<u32, std::unique_ptr<Client>> g_clients;
 std::map<u64, Client*> g_online;           // by account
@@ -392,7 +467,7 @@ bool room(const Client& c) { return c.pipe.next - c.pipe.first < LV_WINDOW / 2; 
 Client* client_of(u64 xuid) { auto i = g_online.find(xuid); return i == g_online.end() ? nullptr : i->second; }
 Client* client(u32 id) { auto i = g_clients.find(id); return i == g_clients.end() || i->second->gone ? nullptr : i->second.get(); }
 bool strangers(const Account& a, const Account& b) { return a.blocked.count(b.xuid) || b.blocked.count(a.xuid); }
-bool same_game(const Client& a, const Client& b) { return !std::memcmp(a.play, b.play, sizeof a.play); }
+bool same_game(const Client& a, const Client& b) { return a.game == b.game && !std::memcmp(a.play, b.play, sizeof a.play); }
 
 // What `to` sees of `f`: friends, those who asked and were asked. Sent from tick(), when there is room.
 void show(Client& to, const Account& f) { to.news.insert(f.xuid); }
@@ -404,13 +479,17 @@ void show_now(Client& to, const Account& f) {
   std::memcpy(m.name, f.name.c_str(), std::min<size_t>(15, f.name.size()));
   if (me.friends.count(f.xuid)) {
     if (const Client* c = client_of(f.xuid)) {
-      m.state = c->presence.state & (LV_IS_PLAYING | LV_IS_VOICE | LV_IS_JOINABLE) | LV_IS_ONLINE;
-      m.session = c->presence.session;
-      m.bytes = c->presence.bytes;
-      std::memcpy(m.data, c->presence.data, sizeof m.data);
+      m.state = LV_IS_ONLINE;
+      if (c->game == to.game) {            // (what the rest means only his game knows)
+        m.state |= c->presence.state & (LV_IS_PLAYING | LV_IS_VOICE | LV_IS_JOINABLE);
+        m.session = c->presence.session;
+        m.bytes = c->presence.bytes;
+        std::memcpy(m.data, c->presence.data, sizeof m.data);
+      }
       if (!same_game(to, *c)) m.state &= ~u32(LV_IS_JOINABLE);
     }
     for (const Invite& i : g_invites) {
+      if (i.game != to.game) continue;     // (he sees it when he starts that game)
       if (i.from == f.xuid && i.to == me.xuid && !i.state) { m.state |= LV_GOT_INVITE; m.session = i.session; }
       if (i.from == me.xuid && i.to == f.xuid) m.state |= i.state ? i.state : u32(LV_SENT_INVITE);
     }
@@ -465,7 +544,7 @@ void welcome(Client& c) {
   std::memcpy(w.nonce, c.nonce, 16);
   w.id = c.id;
   w.xuid = c.a->xuid;
-  w.players = uint16_t(g_online.size());
+  w.players = uint16_t(std::count_if(g_online.begin(), g_online.end(), [&](const auto& o) { return o.second->game == c.game; }));
   std::strncpy(w.server, g_opt.name.c_str(), sizeof w.server - 1);
   std::strncpy(w.name, c.a->name.c_str(), sizeof w.name - 1);
   send_to(c.at, b, lv_seal(&c.pipe, b, LV_WELCOME, 0, &w, sizeof w));
@@ -477,7 +556,7 @@ bool good_name(const std::string& n) {
   return std::all_of(n.begin(), n.end(), [](char c) { return c >= 32 && c < 127; });
 }
 
-void login(const sockaddr_in& from, const LvLogin& l) {
+void login(const sockaddr_in& from, u32 title, const LvLogin& l) {
   const u64 now = now_ms(), slot = now / 30000;
   Caller& caller = g_callers[from.sin_addr.s_addr];
   LvRefused no{};
@@ -490,6 +569,8 @@ void login(const sockaddr_in& from, const LvLogin& l) {
   for (auto& [id, c] : g_clients)          // our answer was lost: again
     if (!c->gone && !std::memcmp(c->nonce, l.nonce, 16) && place(c->at) == place(from)) { welcome(*c); return; }
   if (l.version != LV_VERSION) return refuse(LV_OTHER_VERSION);
+  const auto game = g_games.find(title ? title : kFirstTitle);
+  if (game == g_games.end()) return refuse(LV_OTHER_GAME);
   std::string name(l.name, strnlen(l.name, 15));
   Bytes linked;
   if (g_opt.discord) {                     // his key says who he is; the name is Discord's
@@ -534,6 +615,7 @@ void login(const sockaddr_in& from, const LvLogin& l) {
   auto c = std::make_unique<Client>();
   do random_bytes(&c->id, 4); while (!(c->id &= 0xFFFFFF) || g_clients.count(c->id));    // (it becomes 10.x.x.x in the game)
   c->a = a;
+  c->game = &game->second;
   c->at = from;
   std::memcpy(c->nonce, l.nonce, 16);
   std::memcpy(c->play, l.play, sizeof c->play);
@@ -541,9 +623,9 @@ void login(const sockaddr_in& from, const LvLogin& l) {
   lv_pipe_open(&c->pipe, c->id, key, 1, now);
   g_online[a->xuid] = c.get();
   Client& me = *(g_clients[c->id] = std::move(c));
-  log("%s signed in%s (%zu online)", a->name.c_str(), where(from).c_str(), g_online.size());
+  log("%s signed in to %s%s (%zu online)", a->name.c_str(), me.game->name.c_str(), where(from).c_str(), g_online.size());
   welcome(me);
-  me.paper = !g_news.empty();
+  me.paper = !me.game->news.empty();
   for (u64 x : a->friends) if (Account* f = account(x)) show(me, *f);
   for (u64 x : a->asked) if (Account* f = account(x)) show(me, *f);
   int asks = 0;
@@ -802,7 +884,7 @@ void invite_do(Client& c, const LvInviteDo& d) {
     Account* o = account(d.xuid);
     if (!o || !me.friends.count(d.xuid) || strangers(me, *o)) return;
     g_invites.erase(std::remove_if(g_invites.begin(), g_invites.end(), [&](const Invite& i) { return i.from == me.xuid && i.to == d.xuid; }), g_invites.end());
-    if (client_of(d.xuid)) g_invites.push_back({me.xuid, d.xuid, d.session, 0});
+    if (client_of(d.xuid)) g_invites.push_back({me.xuid, d.xuid, d.session, 0, c.game});
     changed.push_back(d.xuid);
     log("%s invites %s", me.name.c_str(), o->name.c_str());
   } else if (d.what == LV_I_REVOKE) {
@@ -820,55 +902,54 @@ void invite_do(Client& c, const LvInviteDo& d) {
 
 // ---- Leaderboards ------------------------------------------------------------------------------------------
 
-// The game's five: 1 all of it, 2 passing, 3 rushing, 4 defense, 5 special teams. A player is in one with the first ranked match
-// in it (value 1 counts them), sorted by its rating. 2 to 5: the game adds points of its own to it after a match. 1: how
-// good he is, as in chess (rate).
-constexpr uint16_t kGames = 1, kWins = 2;
-constexpr double kRatingStep = 640, kRatingWidth = 8000;    // chess's 32 and 400, for players who start at 32000 instead of 1600
-std::map<u32, std::vector<u64>> g_boards;  // sorted; made again after a change
-
-int64_t value_of(const Account& a, u32 board, uint16_t id) {
-  const auto i = a.stats.find({board, id});
-  if (i == a.stats.end()) return 0;
+// Which ones there are is the game's (game.txt). A player is in one with the first ranked match in it, sorted by value 0xFFFE of
+// it: what the game sends itself, or, in one of them, a rating made here: how good he is, as in chess (rate).
+int64_t value_of(const Account& a, const Game& g, u32 board, uint16_t id) {
+  const auto t = a.stats.find(g.title);
+  if (t == a.stats.end()) return 0;
+  const auto i = t->second.find({board, id});
+  if (i == t->second.end()) return 0;
   return i->second.type == 1 ? int32_t(i->second.value) : i->second.type == 2 ? int64_t(i->second.value) : 0;
 }
-int64_t rating(const Account& a, u32 board) {
-  const int64_t r = value_of(a, board, LV_STAT_RATING);
-  return board == 1 && !r ? LV_FIRST_RATING : r;
+int64_t rating(const Account& a, const Game& g, u32 board) {
+  const int64_t r = value_of(a, g, board, LV_STAT_RATING);
+  return board == g.rated && !r ? g.first : r;
 }
-const std::vector<u64>& board(u32 which) {
-  if (auto i = g_boards.find(which); i != g_boards.end()) return i->second;
-  struct Row { int64_t rating, wins, games; const Account* a; };
+const std::vector<u64>& board(Played& g, u32 which) {
+  static const std::vector<u64> none;
+  if (!g.boards.count(which)) return none;
+  if (auto i = g.sorted.find(which); i != g.sorted.end()) return i->second;
+  struct Row { int64_t rating, then, matches; const Account* a; };
   std::vector<Row> rows;
-  if (which >= 1 && which <= 5)
-    for (const auto& [x, a] : g_accounts)
-      if (value_of(*a, which, kGames) > 0 && !g_banned.count(lower(a->name)))
-        rows.push_back({rating(*a, which), value_of(*a, 1, kWins), value_of(*a, which, kGames), a.get()});
+  for (const auto& [x, a] : g_accounts)
+    if (const int64_t n = value_of(*a, g, which, g.matches); n > 0 && !g_banned.count(lower(a->name)))
+      rows.push_back({rating(*a, g, which), g.then_board ? value_of(*a, g, g.then_board, g.then_value) : 0, n, a.get()});
   std::sort(rows.begin(), rows.end(), [](const Row& a, const Row& b) {
-    return a.rating != b.rating ? a.rating > b.rating : a.wins != b.wins ? a.wins > b.wins : a.games != b.games ? a.games < b.games : a.a->xuid < b.a->xuid;
+    return a.rating != b.rating ? a.rating > b.rating : a.then != b.then ? a.then > b.then : a.matches != b.matches ? a.matches < b.matches : a.a->xuid < b.a->xuid;
   });
   std::vector<u64> sorted;
   for (const Row& r : rows) sorted.push_back(r.a->xuid);
-  if (which < 1 || which > 5) { static const std::vector<u64> none; return none; }
-  return g_boards[which] = std::move(sorted);
+  return g.sorted[which] = std::move(sorted);
 }
 // A value as the game asks for it: one he has sent, or his rating or place.
-Stat stat_of(const Account& a, u32 which, uint16_t id) {
+Stat stat_of(const Account& a, Played& g, u32 which, uint16_t id) {
   if (id == LV_STAT_RANK) {
-    const auto& b = board(which);
+    const auto& b = board(g, which);
     const auto i = std::find(b.begin(), b.end(), a.xuid);
     return i == b.end() ? Stat{0, 0} : Stat{1, u64(i - b.begin() + 1)};
   }
-  if (id == LV_STAT_RATING && which == 1) return value_of(a, 1, kGames) > 0 ? Stat{2, u64(rating(a, 1))} : Stat{0, 0};
-  const auto i = a.stats.find({which, id});
-  return i == a.stats.end() ? Stat{0, 0} : i->second;
+  if (id == LV_STAT_RATING && g.rated && which == g.rated) return value_of(a, g, which, g.matches) > 0 ? Stat{2, u64(rating(a, g, which))} : Stat{0, 0};
+  const auto t = a.stats.find(g.title);
+  if (t == a.stats.end()) return {0, 0};
+  const auto i = t->second.find({which, id});
+  return i == t->second.end() ? Stat{0, 0} : i->second;
 }
 void board_get(Client& c, Reader& r) {
   const LvBoardGet q = r.get<LvBoardGet>();
   if (!r.ok || q.values > LV_ROW_VALUES || r.n != 2 * q.values) return;
   std::vector<uint16_t> ids;
   for (int i = 0; i < q.values; ++i) ids.push_back(r.get<uint16_t>());
-  const auto& b = board(q.board);
+  const auto& b = board(*c.game, q.board);
   const size_t from = q.from ? q.from - 1 : 0;
   LvBoardIs head{};
   head.req = q.req;
@@ -885,7 +966,7 @@ void board_get(Client& c, Reader& r) {
       row.xuid = a.xuid;
       std::snprintf(row.name, sizeof row.name, "%s", a.name.c_str());
       w << row;
-      for (const uint16_t id : ids) { const Stat s = stat_of(a, q.board, id); w << LvBoardValue{s.type, s.value}; }
+      for (const uint16_t id : ids) { const Stat s = stat_of(a, *c.game, q.board, id); w << LvBoardValue{s.type, s.value}; }
     }
     say(c, LV_BOARD_IS, w);
     head.first += head.count;
@@ -895,26 +976,27 @@ void board_get(Client& c, Reader& r) {
 // The rating after a ranked match. Both of them say how it went, one after the other, each for himself; both are rated by what
 // they had when the match began. Without a match that was arranged here, or a second time, nothing happens.
 struct Rated { double before[2]; bool said[2] = {}; double won[2] = {}; u64 at = 0; };
-std::map<std::pair<u64, u64>, Rated> g_rated;
+std::map<std::tuple<u32, u64, u64>, Rated> g_rated;          // by game, and who
 
-void rate_begin(const Account& a, const Account& b) {
+void rate_begin(const Game& g, const Account& a, const Account& b) {
+  if (!g.rated) return;
   const Account& x = a.xuid < b.xuid ? a : b;
   const Account& y = a.xuid < b.xuid ? b : a;
-  g_rated[{x.xuid, y.xuid}] = {{double(rating(x, 1)), double(rating(y, 1))}, {}, {}, now_ms()};
+  g_rated[{g.title, x.xuid, y.xuid}] = {{double(rating(x, g, g.rated)), double(rating(y, g, g.rated))}, {}, {}, now_ms()};
 }
-void rate(Account& a, const LvRate& q) {
-  const auto i = g_rated.find({std::min(a.xuid, q.with), std::max(a.xuid, q.with)});
+void rate(Played& g, Account& a, const LvRate& q) {
+  const auto i = g_rated.find({g.title, std::min(a.xuid, q.with), std::max(a.xuid, q.with)});
   const int me = a.xuid < q.with ? 0 : 1;
   if (i == g_rated.end() || i->second.said[me] || !(q.won >= 0 && q.won <= 1 && q.weight >= 0 && q.weight <= 1)) return;
   Rated& m = i->second;
   m.said[me] = true;
   m.won[me] = q.won;
-  const double expected = 1 / (1 + std::pow(10.0, (m.before[!me] - m.before[me]) / kRatingWidth));
-  const int64_t now = std::max<int64_t>(1, std::llround(double(rating(a, 1)) + kRatingStep * q.weight * (q.won - expected)));
+  const double expected = 1 / (1 + std::pow(10.0, (m.before[!me] - m.before[me]) / g.width));
+  const int64_t now = std::max<int64_t>(1, std::llround(double(rating(a, g, g.rated)) + g.step * q.weight * (q.won - expected)));
   log("%s %s: rating %lld, was %.0f", a.name.c_str(), q.won > 0.5 ? "has won" : "has lost", (long long)now, m.before[me]);
   if (m.said[!me] && m.won[0] + m.won[1] != 1) log("(the two do not agree who has won)");
-  a.stats[{1, LV_STAT_RATING}] = {2, u64(now)};
-  g_boards.clear();
+  a.stats[g.title][{g.rated, LV_STAT_RATING}] = {2, u64(now)};
+  g.sorted.clear();
   g_dirty = true;
 }
 
@@ -927,7 +1009,7 @@ void match_with(Client& c, u32 id) {
       if (x->who[side] == c.id && x->who[!side] == o->id && !(x->asked[0] && x->asked[1])) m = x.get();      // (his own first question again?)
   if (m) {
     const int side = m->who[0] == c.id ? 0 : 1;
-    if (!m->asked[side]) { m->asked[side] = true; rate_begin(*c.a, *o->a); log("%s plays %s", c.a->name.c_str(), o->a->name.c_str()); }
+    if (!m->asked[side]) { m->asked[side] = true; rate_begin(*c.game, *c.a, *o->a); log("%s plays %s", c.a->name.c_str(), o->a->name.c_str()); }
   } else {
     auto n = std::make_unique<Match>();
     m = n.get();
@@ -968,17 +1050,19 @@ void handle(Client& c, int kind, const u8* body, int n) {
       return say(*to, LV_TOLD, w);
     }
     case LV_MATCH: { const u32 id = r.get<u32>(); if (r.ok) match_with(c, id); return; }
-    case LV_STATS_PUT:
+    case LV_STATS_PUT: {
+      Stats& all = c.a->stats[c.game->title];
       while (r.n >= int(sizeof(LvStat))) {
         const LvStat s = r.get<LvStat>();
-        if (s.id == LV_STAT_RANK || (s.id == LV_STAT_RATING && s.board == 1)) continue;     // (ours)
-        if (c.a->stats.size() < kStats || c.a->stats.count({s.board, s.id})) c.a->stats[{s.board, s.id}] = {s.type, s.value};
+        if (s.id == LV_STAT_RANK || (s.id == LV_STAT_RATING && c.game->rated && s.board == c.game->rated)) continue;     // (ours)
+        if (all.size() < kStats || all.count({s.board, s.id})) all[{s.board, s.id}] = {s.type, s.value};
       }
-      g_boards.clear();
+      c.game->sorted.clear();
       g_dirty = true;
       return;
+    }
     case LV_BOARD_GET: return board_get(c, r);
-    case LV_RATE: { const LvRate q = r.get<LvRate>(); if (r.ok) rate(*c.a, q); return; }
+    case LV_RATE: { const LvRate q = r.get<LvRate>(); if (r.ok) rate(*c.game, *c.a, q); return; }
     case LV_STATS_GET: {
       const u32 req = r.get<u32>();
       const Account* a = account(r.get<u64>());
@@ -987,7 +1071,7 @@ void handle(Client& c, int kind, const u8* body, int n) {
       w << req;
       while (r.n >= int(sizeof(LvStat))) {
         LvStat s = r.get<LvStat>();
-        const Stat v = a ? stat_of(*a, s.board, s.id) : Stat{0, 0};
+        const Stat v = a ? stat_of(*a, *c.game, s.board, s.id) : Stat{0, 0};
         s.type = v.type;
         s.value = v.value;
         w << s;
@@ -1070,7 +1154,7 @@ void packet(const sockaddr_in& from, const u8* data, int n) {
     } else if (h.kind == LV_LOGIN && n == int(sizeof h + sizeof(LvLogin))) {
       LvLogin l;
       std::memcpy(&l, data + sizeof h, sizeof l);
-      login(from, l);
+      login(from, h.id, l);
     } else if (h.kind == LV_LINK && n == int(sizeof h + sizeof(LvLink))) {
       LvLink l;
       std::memcpy(&l, data + sizeof h, sizeof l);
@@ -1100,10 +1184,10 @@ void tick() {
   for (auto& [id, c] : g_clients) {
     if (c->gone) continue;
     if (c->paper && room(*c)) {
-      const int parts = std::max(1, int((g_news.size() + LV_NEWS_PART - 1) / LV_NEWS_PART));
+      const int parts = std::max(1, int((c->game->news.size() + LV_NEWS_PART - 1) / LV_NEWS_PART));
       for (int i = 0; i < parts; ++i) {
         std::string b{char(i), char(parts)};
-        b += g_news.substr(size_t(i) * LV_NEWS_PART, LV_NEWS_PART);
+        b += c->game->news.substr(size_t(i) * LV_NEWS_PART, LV_NEWS_PART);
         say(*c, LV_NEWS, b.data(), b.size());
       }
       c->paper = false;
@@ -1132,10 +1216,11 @@ void tick() {
     g_matches.erase(g_matches.begin() + i);
   }
   for (auto i = g_callers.begin(); i != g_callers.end();) i = now - i->second.at > (i->second.names.have < 0 && i->second.links.have < 0 ? 60000u : 3600000u) ? g_callers.erase(i) : std::next(i);
-  if (load_news()) for (auto& [id, c] : g_clients) c->paper = true;
+  if (const auto changed = load_news(); !changed.empty())
+    for (auto& [id, c] : g_clients) if (changed.count(c->game)) c->paper = true;
   for (auto i = g_rated.begin(); i != g_rated.end();) i = now - i->second.at > 12 * 3600000u ? g_rated.erase(i) : std::next(i);
   if (load_banned()) {
-    g_boards.clear();
+    sort_again();
     for (auto& [id, c] : g_clients)
       if (!c->gone && g_banned.count(lower(c->a->name))) {
         const u8 why = LV_BANNED;
@@ -1151,7 +1236,7 @@ void tick() {
 
 void usage() {
   std::printf(
-      "fourthdown-server: the meeting point for online matches of the PC port of ESPN NFL 2K5\n\n"
+      "fourthdown-server: the meeting point for online matches of the PC ports of Xbox games\n\n"
       "  --port <n>         UDP port (%d)\n"
       "  --bind <address>   only this address of the PC (all)\n"
       "  --data <folder>    where the players' names, friends and records are kept (server_data)\n"
@@ -1162,7 +1247,7 @@ void usage() {
       "  --closed           no new names: only players who were here before\n"
       "  --verbose          players' addresses in the log\n",
       LV_PORT);
-  std::printf("\nlatestnews.txt in the data folder is shown to the players when they sign in.");
+  std::printf("\nlatestnews.txt in the data folder is shown to the players when they sign in;\none in games/<game> there is for that game only.");
   std::printf("\nThe Discord sign-in is on when there is a discord.txt in the data folder (README.md).\n");
 }
 
@@ -1236,6 +1321,7 @@ int main(int argc, char** argv) {
     std::printf("%s cannot be read or written. It is left as it is; move it away to start with an empty one.\n", file("accounts.txt").string().c_str());
     return 1;
   }
+  if (!load_games()) return 1;
   load_banned();
   load_news();
   std::string secret;
@@ -1267,6 +1353,7 @@ int main(int argc, char** argv) {
   std::signal(SIGTERM, [](int) { g_stop = 1; });
 #endif
   log("%s: UDP port %d, %zu known player%s%s", g_opt.name.c_str(), g_opt.port, g_accounts.size(), g_accounts.size() == 1 ? "" : "s", g_opt.closed ? ", no new ones" : "");
+  for (const auto& [t, g] : g_games) log("for %s (%s, games/%s)", g.name.c_str(), hex32(t).c_str(), g.folder.c_str());
   if (g_opt.discord) {
     discord_start(g_opt.discord, secret);
     log("players sign in with Discord (app %llu)", (unsigned long long)g_opt.discord);

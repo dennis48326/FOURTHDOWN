@@ -1,6 +1,7 @@
 # fourthdown-server
 
-The meeting point for online matches: it takes the place of Xbox Live for the PC port of ESPN NFL 2K5. The game's own
+The meeting point for online matches: it takes the place of Xbox Live for the PC port of ESPN NFL 2K5, and can do so for ports of
+other Xbox games at the same time ([Games](#games)). The game's own
 XBOX LIVE menus work with it as they were: sign-in, Quick Match, OptiMatch, Create Match, friends, invitations, records.
 
 It introduces two players to each other. The match itself runs directly between their PCs; only when two routers do not
@@ -41,18 +42,52 @@ To keep somebody out, write the name on a line of `banned.txt` in the data folde
 
 Only friends: let everybody sign in once, then start the server with `--closed`.
 
+## Games
+
+As on Xbox Live, a player is the same in every game: one name, one key or Discord account, one list of friends, one ban. Each game has its own
+records, leaderboards, open matches and news. A player can be signed in to one game at a time. Friends in another game are
+shown as online; an invitation waits until the friend is in the game it is for.
+
+A game says at the sign-in which one it is, by the number the Xbox gave it (the title id in its `default.xbe`). Games the server does
+not know are refused. It knows:
+
+- those in `server/games` here: a folder with a `game.txt` for each, built into the program. For now ESPN NFL 2K5 (`nfl2k5`).
+- those in `games` in the data folder, in the same form: `server_data/games/<any name>/game.txt`. That needs no new server, only a
+  restart. One with the number of a built-in game takes its place.
+
+What `game.txt` can say (a line each, `#` for remarks; `server/games/nfl2k5/game.txt` is an example):
+
+| | |
+|---|---|
+| `title 53450030` | the game's number, needed |
+| `name ESPN NFL 2K5` | its name, needed |
+| `board 1 NFL Overall` | a leaderboard: the game's number for it, and a name for people. It is sorted by value 0xFFFE |
+| `matches 1` | the value of each board that counts ranked matches (1 if not given) |
+| `then 1 2` | among equals, more of board 1's value 2 comes first |
+| `rating 1 32000 640 8000` | board 1 goes by a rating made by the server: the first one, the step, the width. In chess they are 1600, 32 and 400 |
+
+A game that needs more than that needs code: so far none does.
+
+**From an older server:** the new one changes `accounts.txt` to a form with the games in it, once, and keeps the old file as
+`accounts-before-games.txt`. The records so far are ESPN NFL 2K5's. To go back to the older program, put that file in the place of
+`accounts.txt`; what happened since is lost then. Older versions of the game work with this server, and this version of the game
+with an older server.
+
 ## The latest news
 
 Write what players should read into `latestnews.txt` in the data folder, with Notepad for example. They find it in the game under
 XBOX LIVE, ONLINE DESK, LATEST NEWS. Changes reach everybody within a second or two, also those who are online, without a restart. Without
 the file, or when it is empty, the game says that there is no news.
 
+That file is for all games. For news of one game only, put a `latestnews.txt` into its folder: `server_data/games/nfl2k5`. It is shown
+instead of the common one.
+
 - At most 2400 letters; the game shows about 98 lines and breaks long ones by itself.
 - Plain English letters, digits and signs: the game's lettering has no others (they become `?`).
 
 ## Leaderboards
 
-In the game under XBOX LIVE, ONLINE DESK, LEADERBOARDS: NFL Overall, Passing, Rushing, Defense, Special Teams. There is nothing to
+For ESPN NFL 2K5. In the game under XBOX LIVE, ONLINE DESK, LEADERBOARDS: NFL Overall, Passing, Rushing, Defense, Special Teams. There is nothing to
 set up. A player is in them after the first ranked match; matches from before this version count too.
 
 - NFL Overall goes by a rating, as in chess: beating a stronger player brings more than beating a weaker one. Everybody starts with the

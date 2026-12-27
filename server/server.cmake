@@ -1,9 +1,24 @@
 # fourthdown-server: the target, for both CMakeLists.txt.
+# The games it knows (games.hpp): the text of games/*/game.txt, in the program.
+file(GLOB FD_GAMES CONFIGURE_DEPENDS ${CMAKE_CURRENT_LIST_DIR}/games/*/game.txt)
+set(FD_BUILT_IN "// Made by server.cmake from server/games.\n#include \"games.hpp\"\nconst BuiltInGame kBuiltInGames[] = {\n")
+foreach(one IN LISTS FD_GAMES)
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${one})
+    get_filename_component(folder ${one} DIRECTORY)
+    get_filename_component(folder ${folder} NAME)
+    file(READ ${one} text)
+    string(APPEND FD_BUILT_IN "{\"${folder}\", R\"game(${text})game\"},\n")
+endforeach()
+string(APPEND FD_BUILT_IN "{nullptr, nullptr}};\n")
+file(GENERATE OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/fourthdown_games.cpp CONTENT "${FD_BUILT_IN}")
+
 add_executable(fourthdown-server
     ${CMAKE_CURRENT_LIST_DIR}/fourthdown_server.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/games.cpp
+    ${CMAKE_CURRENT_BINARY_DIR}/fourthdown_games.cpp
     ${CMAKE_CURRENT_LIST_DIR}/discord.cpp
     ${CMAKE_CURRENT_LIST_DIR}/../src/live_proto.c)
-target_include_directories(fourthdown-server PRIVATE ${CMAKE_CURRENT_LIST_DIR}/../src)
+target_include_directories(fourthdown-server PRIVATE ${CMAKE_CURRENT_LIST_DIR} ${CMAKE_CURRENT_LIST_DIR}/../src)
 target_compile_features(fourthdown-server PRIVATE cxx_std_17 c_std_99)
 if(WIN32)
     target_link_libraries(fourthdown-server PRIVATE ws2_32 iphlpapi winhttp)

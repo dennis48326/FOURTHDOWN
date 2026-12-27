@@ -11,7 +11,7 @@ MAGIC, MEET = 0x3156444C, 0x4D56444C
 HELLO, COOKIE, LOGIN, REFUSED, WELCOME, ACK, BYE, LINK, LINKED = range(1, 10)
 (SESSION, SESSION_END, SEARCH, PRESENCE, FRIEND, INVITE, TELL, MATCH, STATS_PUT, STATS_GET, BOARD_GET, RATE) = range(32, 44)
 (SESSION_IS, FOUND, FOUND_END, FRIEND_IS, TOLD, MATCH_KEY, STATS_ARE, KICK, NEWS, BOARD_IS) = range(64, 74)
-OTHER_VERSION, NAME_TAKEN, BAD_NAME, NO_ACCOUNT, CLOSED, FULL, BANNED, ELSEWHERE, LOST, LATER, NEEDS_DISCORD, WAIT, NO_DISCORD, WRONG_ADDRESS = range(3, 17)
+OTHER_VERSION, NAME_TAKEN, BAD_NAME, NO_ACCOUNT, CLOSED, FULL, BANNED, ELSEWHERE, LOST, LATER, NEEDS_DISCORD, WAIT, NO_DISCORD, WRONG_ADDRESS, OTHER_GAME = range(3, 18)
 LV_OK = 0
 HEAD = struct.Struct('<IIIIIB')
 PORT = 32177
@@ -22,7 +22,8 @@ def mac(key, *parts):
 
 
 class Player:
-    def __init__(self, name, secret=None, play=(1, 2, 3), port=PORT):
+    def __init__(self, name, secret=None, play=(1, 2, 3), port=PORT, title=0):
+        self.title = title                  # 0: a game from before there were several
         self.name, self.secret, self.play = name, secret or os.urandom(32), play
         self.to = ('127.0.0.1', port)
         self.s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
@@ -45,7 +46,7 @@ class Player:
                 time.sleep(0.002)
 
     def plain(self, kind, body):
-        self.s.sendto(HEAD.pack(MAGIC, 0, 0, 0, 0, kind) + body, self.to)
+        self.s.sendto(HEAD.pack(MAGIC, self.title if kind == LOGIN else 0, 0, 0, 0, kind) + body, self.to)
 
     def ask(self, kind, body, wanted):
         for _ in range(6):
@@ -273,6 +274,7 @@ def main():
             stop(server)
     news(program)
     boards(program)
+    games(program)
     limits(program)
     discord(program)
     shutil.rmtree(data, ignore_errors=True)
@@ -569,7 +571,7 @@ def boards(program):
         stop(server)
         with open(os.path.join(data, 'accounts.txt'), encoding='ascii') as f:
             text = f.read()
-        more = ''.join('player %d %s 20000 P%03d\nstat %d 1 1 1 3\nstat %d 1 65534 2 %d\n' % (x, '00' * 32, x % 1000, x, x, 40000 + x % 1000) for x in range(1000000, 1000060))
+        more = ''.join('player %d %s 20000 P%03d\nstat %d 53450030 1 1 1 3\nstat %d 53450030 1 65534 2 %d\n' % (x, '00' * 32, x % 1000, x, x, 40000 + x % 1000) for x in range(1000000, 1000060))
         with open(os.path.join(data, 'accounts.txt'), 'w', encoding='ascii', newline='\n') as f:
             f.write(text.replace('end\n', more + 'end\n'))
         server = start(program, data)
@@ -578,6 +580,120 @@ def boards(program):
         ids = tuple(range(1, 13)) + (0xFFFE,)
         a, b, c = (page(cat, 1, n, 25, ids) for n in (1, 26, 51))
         check('pages of 25, in several packets', [len(x[1]) for x in (a, b, c)] == [25, 25, 12] and a[0] == 62 and a[1][0][0] == 'P059' and b[1][0][0] == 'P034' and c[1][-1][0] == 'Cat')
+    finally:
+        if server.poll() is None:
+            stop(server)
+        shutil.rmtree(data, ignore_errors=True)
+
+
+def games(program):
+    """two games on one server, and the data from when there was one"""
+    NFL, NHL = 0x53450030, 0x53450032
+    data = tempfile.mkdtemp(prefix='fourthdown-test-')
+    accounts, sid = os.path.join(data, 'accounts.txt'), os.urandom(16)
+    secrets = {n: os.urandom(32) for n in ('Ann', 'Ben')}
+    with open(accounts, 'w', newline='\n') as f:
+        f.write('fourthdown-server 1\nid %s\nnext 200\n' % sid.hex())
+        for i, n in enumerate(secrets):
+            f.write('player %d %s 20000 %s\n' % (1000 + i, mac(secrets[n], sid).hex(), n))
+            f.write('stat %d 1 1 1 %d\nstat %d 1 2 1 %d\n' % (1000 + i, 9, 1000 + i, 4 + i))
+        f.write('friend 1000 1001\nfriend 1001 1000\nend\n')
+    before = open(accounts, 'rb').read()
+    hockey = os.path.join(data, 'games', 'hockey')
+    os.makedirs(hockey)
+
+    def write(path, text):
+        with open(path, 'w') as f:
+            f.write(text)
+
+    def player(name, title):
+        p = Player(name, secrets[name], title=title)
+        return p if p.login() else None
+
+    def stat(p, board, id):
+        p.say(STATS_GET, struct.pack('<IQIHBQ', 5, p.xuid, board, id, 0, 0))
+        return struct.unpack('<IIHBQ', p.wait(STATS_ARE))[3:]
+
+    def places(p, board):
+        p.say(BOARD_GET, struct.pack('<IIIBBH', 6, board, 1, 25, 1, 0xFFFE))
+        b = p.wait(BOARD_IS)
+        return [(b[11 + 33 * i + 8:11 + 33 * i + 24].split(b'\0')[0].decode(), struct.unpack_from('<q', b, 11 + 33 * i + 25)[0]) for i in range(b[10])]
+
+    def news_of(p, seconds=0.5):
+        b = p.wait(NEWS, seconds)
+        return b and b[2:]
+
+    def put(p, board, id, value):
+        p.say(STATS_PUT, struct.pack('<IHBQ', board, id, 1, value))
+
+    server = start(program, data)
+    try:
+        kept = os.path.join(data, 'accounts-before-games.txt')
+        check('the older accounts.txt is kept as it was', os.path.exists(kept) and open(kept, 'rb').read() == before)
+        ann = player('Ann', 0)
+        check('an older game, which does not say which it is, is NFL 2K5 with its records', ann and stat(ann, 1, 2) == (1, 4))
+        ben = player('Ben', NFL)
+        check('one that says so is the same', ben and stat(ben, 1, 2) == (1, 5) and places(ben, 1) == places(ann, 1) == [('Ben', 32000), ('Ann', 32000)])
+        x = Player('Ben', secrets['Ben'], title=NHL)
+        check('a game the server does not have is refused', not x.login() and x.why == OTHER_GAME and ben.alive(), x.why)
+        ann.bye(), ben.bye()
+        time.sleep(6)
+    finally:
+        stop(server)
+    check('the new form of accounts.txt', open(accounts).readline() == 'fourthdown-server 2\n')
+
+    write(os.path.join(hockey, 'game.txt'), 'title 53450032\nname Hockey\nboard 7 All\nboard 8 Goals\nrating 7 1000\n')
+    server = start(program, data)
+    check('a game.txt with a mistake: the server does not start', server.wait(5) == 1)
+    write(os.path.join(hockey, 'game.txt'), '# a test\ntitle 53450032\nname Hockey\nboard 7 All\nboard 8 Goals\nthen 7 2\nrating 7 1000 100 400\n')
+    server = start(program, data)
+    try:
+        check('the kept one is not written over', open(kept, 'rb').read() == before)
+        ann, ben = player('Ann', NFL), player('Ben', NHL)
+        check('with a game.txt of its own another game comes in, under the same name', ann and ben and ben.xuid == 1001 and ann.online == ben.online == 1)
+        check('without the records of the first', stat(ben, 1, 2) == (0, 0) and places(ben, 7) == [] and stat(ann, 1, 2) == (1, 4))
+        check('friends see each other, not the match', ann.friends().get('Ben') == (0, 1, 0))
+        opened = ben.open_match([(1, struct.pack('<q', 0))])
+        ben.say(PRESENCE, struct.pack('<IQB32s', 0x13, opened[0], 4, b'abcd'))
+        check('not even when it is open', ann.friends().get('Ben', (0, 1, 0)) == (0, 1, 0) and ann.search() == [] and ann.search(session=opened[0]) == [])
+        ann.say(TELL, struct.pack('<I', ben.id) + b'play?')
+        ann.say(MATCH, struct.pack('<I', ben.id))
+        check('nor can they play', ben.wait(TOLD, 0.4) is None and ann.wait(MATCH_KEY, 0.1) is None)
+        ben.friends()
+        ben.say(INVITE, struct.pack('<BQQ', 0, ann.xuid, opened[0]))
+        check('an invitation waits', ann.friends().get('Ben', (0, 1, 0))[1] & 0x08000000 == 0)
+        put(ben, 8, 1, 3), put(ben, 1, 2, 77)
+        check('records of the same number are apart', stat(ben, 1, 2) == (1, 77) and stat(ann, 1, 2) == (1, 4))
+
+        write(os.path.join(data, 'latestnews.txt'), 'all')
+        check('news for all games', news_of(ann, 3) == news_of(ben, 3) == b'all')
+        write(os.path.join(hockey, 'latestnews.txt'), 'puck')
+        check('news for one', news_of(ben, 3) == b'puck' and news_of(ann) is None)
+        os.remove(os.path.join(hockey, 'latestnews.txt'))
+        check('gone: those for all again', news_of(ben, 3) == b'all' and news_of(ann) is None)
+
+        old, ann = ann, player('Ann', NHL)
+        check('one player, one game at a time', ann and old.wait(KICK) == bytes([ELSEWHERE]))
+        check('there the invitation is', ann.friends().get('Ben', (0, 0, 0))[1] & 0x08000000)
+        put(ann, 7, 1, 1), put(ben, 7, 1, 1)
+        ann.say(MATCH, struct.pack('<I', ben.id)), ann.wait(MATCH_KEY)
+        ben.say(MATCH, struct.pack('<I', ann.id)), ben.wait(MATCH_KEY)
+        ann.say(RATE, struct.pack('<Qdd', ben.xuid, 1, 1)), ben.say(RATE, struct.pack('<Qdd', ann.xuid, 0, 1))
+        time.sleep(0.2)
+        r = places(ann, 7)
+        check('a rating with the numbers in its game.txt', r == [('Ann', 1050), ('Ben', 950)] and places(ann, 1) == [], r)
+        time.sleep(6)
+        stop(server)
+        server = start(program, data)
+        ann, ben = player('Ann', NHL), player('Ben', NFL)
+        check('after a restart all of it is there', ann and ben and places(ann, 7) == r and stat(ann, 1, 2) == (0, 0) and stat(ben, 1, 2) == (1, 5) and places(ben, 1) == [('Ben', 32000), ('Ann', 32000)])
+        os.remove(os.path.join(hockey, 'game.txt'))
+        stop(server)
+        server = start(program, data)
+        ann = player('Ann', NFL)
+        put(ann, 1, 2, 6)
+        time.sleep(6)
+        check('without its game.txt its records are kept', 'stat 1000 53450032 7 65534 2 1050\n' in open(accounts).read())
     finally:
         if server.poll() is None:
             stop(server)

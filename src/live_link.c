@@ -22,6 +22,7 @@ static struct {
     struct sockaddr_in to;
     char address[256], name[16], server[24];
     void (*play)(uint32_t play[3]);
+    uint32_t title;
     uint8_t secret[32], nonce[16], verifier[32], key[32];
     LvLogin login;
     int step, is_new;                   /* 0 HELLO, 1 LOGIN */
@@ -59,6 +60,7 @@ static void put_first(int kind, const void *body, int bytes)       /* before the
     memset(&h, 0, sizeof h);
     h.magic = LV_MAGIC;
     h.kind = (uint8_t)kind;
+    if (kind == LV_LOGIN) h.id = L.title;
     memcpy(b, &h, sizeof h);
     memcpy(b + sizeof h, body, bytes);
     put(NULL, b, (int)sizeof h + bytes);
@@ -245,7 +247,7 @@ static DWORD WINAPI link_thread(LPVOID unused)
     return 0;
 }
 
-int ll_open(const char *server, const char *name, void (*play)(uint32_t play[3]))
+int ll_open(const char *server, uint32_t title, const char *name, void (*play)(uint32_t play[3]))
 {
     WSADATA w;
     struct sockaddr_in at;
@@ -272,6 +274,7 @@ int ll_open(const char *server, const char *name, void (*play)(uint32_t play[3])
     snprintf(L.address, sizeof L.address, "%s", server);
     snprintf(L.name, sizeof L.name, "%s", name);
     L.play = play;
+    L.title = title;
     random_bytes(L.nonce, 16);
     L.login.version = LV_VERSION;
     memcpy(L.login.nonce, L.nonce, 16);
@@ -353,6 +356,7 @@ void ll_explain_why(int why, char *text, int room)
     case LV_ELSEWHERE: snprintf(text, room, "%s has signed in on another PC.", L.name); break;
     case LV_LATER: snprintf(text, room, "The server takes no more new names from here for now. Try again later."); break;
     case LV_NEEDS_DISCORD: snprintf(text, room, "This server needs your Discord sign-in, once. Press Escape for the launcher and use the Discord button on its ONLINE page."); break;
+    case LV_OTHER_GAME: snprintf(text, room, "This server is not for this game."); break;
     case LV_LOST: snprintf(text, room, "The connection to the server was lost."); break;
     default: text[0] = 0;
     }

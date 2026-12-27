@@ -1,0 +1,17 @@
+# ESPN NFL 2K5, for the server (README.md, "Games"). The numbers of boards and values are the game's own.
+title 53450030
+name ESPN NFL 2K5
+
+board 1 NFL Overall
+board 2 Passing
+board 3 Rushing
+board 4 Defense
+board 5 Special Teams
+
+# value 1 of a board counts the ranked matches: with the first one a player is in it
+matches 1
+# among equals, more of this comes first: board 1, value 2, the wins
+then 1 2
+# board 1 goes by a rating as in chess, made here: the first one, the step and the width. The game takes 32000 for somebody
+# without one; the others are chess's 32 and 400, times 20 as the 32000 is of chess's 1600. The other boards go by what the game sends.
+rating 1 32000 640 8000

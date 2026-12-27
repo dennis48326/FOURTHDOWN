@@ -443,6 +443,8 @@ game's own, unchanged. HOST and JOIN above work without a server as before. The 
   `NFL_LIVE_TRACE=1` (records, a match's details), `NFL_LIVE_QUARTER=<minutes>` (both the same), `NFL_NET_RELAY=1` (through the server),
   `NFL_PAD_FILE=<file>`: a pad driven from outside while the game runs, a line each: `<button>[:<ms>]`, `wait:<ms>`,
   `shot:<file.bmp>`, `random:<number>` (presses anything; 0 = off), `quit`.
+- The server is for several games: what is particular to this one is in `server/games/nfl2k5/game.txt`; the sign-in says which game it is
+  (`LV_TITLE` in `src/live.inc`, the title id). Records, leaderboards, matches and news are apart for each game, names and friends are shared.
 - The server is tested from outside with `python server/test_server.py <program>`.
 
 ## Two copies (2026-12-24)

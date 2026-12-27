@@ -1,6 +1,8 @@
 /* What the game and the server say to each other (server/fourthdown_server.cpp, live_link.c). UDP, one message a packet.
  * Plain C without anything of the game or of Windows: both programs are built from it. All numbers little-endian.
  *
+ * Which game:  the server is for several. LOGIN has the game's number (the title id of the Xbox) in its head, as id; 0 = NFL 2K5,
+ *              which did not send one at first. Records, matches and news are apart for each; names and friends are not.
  * Signing in:  HELLO -> COOKIE -> LOGIN -> WELCOME (or REFUSED). The player's secret never leaves the PC. The server
  * gets a number made from it and the server's own (the verifier) once, when the name is new, and afterwards only proofs
  * that the player still has it. From then on every packet carries a number that only the two of them can make (mac).
@@ -35,7 +37,6 @@ extern "C" {
 #define LV_ROW_VALUES 32
 #define LV_STAT_RATING 0xFFFE           /* what a leaderboard is sorted by, and the place in it: numbers of Xbox Live's own */
 #define LV_STAT_RANK 0xFFFF
-#define LV_FIRST_RATING 32000           /* what the game takes for somebody without one */
 
 enum {
     /* before the sign-in (no mac, except WELCOME), and those without a number */
@@ -69,7 +70,7 @@ enum {
 /* why not */
 enum { LV_OK, LV_NO_ANSWER, LV_NO_ADDRESS, LV_OTHER_VERSION, LV_NAME_TAKEN, LV_BAD_NAME, LV_NO_ACCOUNT, LV_CLOSED, LV_FULL, LV_BANNED,
        LV_ELSEWHERE, LV_LOST, LV_LATER,
-       LV_NEEDS_DISCORD, LV_WAIT, LV_NO_DISCORD, LV_WRONG_ADDRESS };
+       LV_NEEDS_DISCORD, LV_WAIT, LV_NO_DISCORD, LV_WRONG_ADDRESS, LV_OTHER_GAME };
 
 /* a friend's state, the game's own bits */
 enum { LV_IS_ONLINE = 1, LV_IS_PLAYING = 2, LV_IS_VOICE = 8, LV_IS_JOINABLE = 0x10,
@@ -80,7 +81,7 @@ enum { LV_F_ASK, LV_F_DROP, LV_F_YES, LV_F_NO, LV_F_BLOCK };
 enum { LV_I_SEND, LV_I_REVOKE, LV_I_YES, LV_I_NO };
 
 #pragma pack(push, 1)
-typedef struct { uint32_t magic, id, count, seq, ack; uint8_t kind; } LvHead;          /* then the body, then the mac */
+typedef struct { uint32_t magic, id, count, seq, ack; uint8_t kind; } LvHead;          /* then the body, then the mac (id: who; in LOGIN: which game) */
 typedef struct { uint32_t version; uint8_t nonce[16]; uint8_t pad[44]; } LvHello;       /* (not shorter than its answer) */
 typedef struct { uint8_t cookie[16], server[16]; uint64_t discord; } LvCookie;           /* discord: the app's number, 0 = names and keys only */
 typedef struct {
