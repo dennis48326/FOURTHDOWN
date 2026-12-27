@@ -8,6 +8,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include "live_game.h"
 #include "net_link.h"
 #include "live_proto.h"
 
@@ -152,11 +153,11 @@ static int fail(NlReason why) { L.why = why; closesocket(L.s); WSACleanup(); ret
 
 static int start(const NlPlayer *me, NlState state)
 {
-    const char *e = getenv("NFL_NET_DELAY");
+    const char *e = live_env("NET_DELAY");
     L.me = *me;
     clean(L.me.name);
     if (e) sscanf(e, "%d:%d", &L.delay, &L.jitter);
-    e = getenv("NFL_NET_LOSS");
+    e = live_env("NET_LOSS");
     if (e) L.loss = (int)(atof(e) * 10);
     L.why = NL_NONE;
     L.since = L.heard = now_ms();
@@ -183,7 +184,7 @@ static int open_socket(int port)
     memset(&at, 0, sizeof at);
     at.sin_family = AF_INET;
     at.sin_port = htons((u_short)port);
-    e = getenv("NFL_NET_BIND");         /* tests: 127.0.0.1 keeps it on this PC */
+    e = live_env("NET_BIND");         /* tests: 127.0.0.1 keeps it on this PC */
     if (e && *e) inet_pton(AF_INET, e, &at.sin_addr);
     if (bind(L.s, (const struct sockaddr *)&at, sizeof at)) {
         fprintf(stderr, "[NET] port %d cannot be used (%d)\n", port, WSAGetLastError());
@@ -388,7 +389,7 @@ static void knocked(const Packet *p, int bytes, const struct sockaddr_in *from)
     if (!L.direct.sin_port) L.direct = *from;
     if (!is(from, &L.direct)) return;
     if (!p->body[17]) knock(from, 1);
-    else if (!getenv("NFL_NET_RELAY")) way(from, 0);    /* he hears us, we hear him (tests: NFL_NET_RELAY=1 only through the server) */
+    else if (!live_env("NET_RELAY")) way(from, 0);    /* he hears us, we hear him (tests: NFL_NET_RELAY=1 only through the server) */
 }
 
 /* The server's answer: where the other side is. */

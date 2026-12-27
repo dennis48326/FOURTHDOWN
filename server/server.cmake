@@ -17,8 +17,8 @@ add_executable(fourthdown-server
     ${CMAKE_CURRENT_LIST_DIR}/games.cpp
     ${CMAKE_CURRENT_BINARY_DIR}/fourthdown_games.cpp
     ${CMAKE_CURRENT_LIST_DIR}/discord.cpp
-    ${CMAKE_CURRENT_LIST_DIR}/../src/live_proto.c)
-target_include_directories(fourthdown-server PRIVATE ${CMAKE_CURRENT_LIST_DIR} ${CMAKE_CURRENT_LIST_DIR}/../src)
+    ${CMAKE_CURRENT_LIST_DIR}/../live/live_proto.c)
+target_include_directories(fourthdown-server PRIVATE ${CMAKE_CURRENT_LIST_DIR} ${CMAKE_CURRENT_LIST_DIR}/../live)
 target_compile_features(fourthdown-server PRIVATE cxx_std_17 c_std_99)
 if(WIN32)
     target_link_libraries(fourthdown-server PRIVATE ws2_32 iphlpapi winhttp)

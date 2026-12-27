@@ -9,7 +9,9 @@
 extern "C" {
 #endif
 
-#define NL_AGREEMENT 416u               /* the game's own (0x2A1110), sent by the host */
+#ifndef NL_AGREEMENT                    /* (another game: another size, for the whole program) */
+#define NL_AGREEMENT 416u               /* the game's own (NFL 2K5: 0x2A1110), sent by the host */
+#endif
 #define NL_CHECKS 6u                    /* checksums a tick */
 #define NL_BATCH 8u                     /* ticks in a packet of them */
 #define NL_PORT 32000                   /* unless another is chosen */

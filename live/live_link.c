@@ -7,6 +7,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include "live_game.h"
 #include "live_link.h"
 
 #define LL_QUEUE 256
@@ -74,18 +75,18 @@ static void failed(int why)
     fprintf(stderr, "[LIVE] not signed in: %d\n", why);
 }
 
-/* The player's secret: 32 random bytes in nfl2k5_online.key, next to the program. Who has it is this player. */
+/* The player's secret: 32 random bytes in the game's key file (live_game.h), next to the program. Who has it is this player. */
 int ll_secret(uint8_t secret[32])
 {
     char path[MAX_PATH + 32], text[80] = "", *slash;
-    const char *e = getenv("NFL_LIVE_KEY");
+    const char *e = live_env("LIVE_KEY");
     FILE *f;
     int i;
     if (e && *e) snprintf(path, sizeof path, "%s", e);
     else {
         GetModuleFileNameA(NULL, path, MAX_PATH);
         slash = strrchr(path, '\\');
-        strcpy(slash ? slash + 1 : path, "nfl2k5_online.key");
+        strcpy(slash ? slash + 1 : path, live_game.key_file);
     }
     f = fopen(path, "r");
     if (f) {
@@ -260,7 +261,7 @@ int ll_open(const char *server, uint32_t title, const char *name, void (*play)(u
     L.s = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
     memset(&at, 0, sizeof at);
     at.sin_family = AF_INET;
-    e = getenv("NFL_NET_BIND");
+    e = live_env("NET_BIND");
     if (e && *e) inet_pton(AF_INET, e, &at.sin_addr);
     if (L.s == INVALID_SOCKET || bind(L.s, (const struct sockaddr *)&at, sizeof at)) {
         if (L.s != INVALID_SOCKET) closesocket(L.s);
@@ -269,7 +270,7 @@ int ll_open(const char *server, uint32_t title, const char *name, void (*play)(u
     }
     ioctlsocket(L.s, FIONBIO, &on);
     WSAIoctl(L.s, _WSAIOW(IOC_VENDOR, 12), &off, sizeof off, NULL, 0, &ret, NULL, NULL);    /* SIO_UDP_CONNRESET */
-    e = getenv("NFL_NET_LOSS");
+    e = live_env("NET_LOSS");
     if (e) L.loss = (int)(atof(e) * 10);
     snprintf(L.address, sizeof L.address, "%s", server);
     snprintf(L.name, sizeof L.name, "%s", name);
@@ -349,7 +350,7 @@ void ll_explain_why(int why, char *text, int room)
     case LV_OTHER_VERSION: snprintf(text, room, "The server is of another version than this port."); break;
     case LV_NAME_TAKEN: snprintf(text, room, "The name %s belongs to somebody else on this server. Choose another one on the launcher's ONLINE page.", L.name); break;
     case LV_BAD_NAME: snprintf(text, room, "The server does not take the name %s. Choose another one on the launcher's ONLINE page.", L.name); break;
-    case LV_NO_ACCOUNT: snprintf(text, room, "nfl2k5_online.key, your key for playing online, cannot be read or written."); break;
+    case LV_NO_ACCOUNT: snprintf(text, room, "%s, your key for playing online, cannot be read or written.", live_game.key_file); break;
     case LV_CLOSED: snprintf(text, room, "This server takes no new players."); break;
     case LV_FULL: snprintf(text, room, "The server is full."); break;
     case LV_BANNED: snprintf(text, room, "The name %s may not play on this server.", L.name); break;

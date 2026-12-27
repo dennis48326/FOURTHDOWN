@@ -8,6 +8,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include "live_game.h"
 #include "live_discord.h"
 #include "live_link.h"
 
@@ -172,7 +173,7 @@ static void page(SOCKET s, const char *status, const char *head, const char *tex
 
 static void open_browser(void)
 {
-    const char *e = getenv("NFL_DISCORD_BROWSER");
+    const char *e = live_env("DISCORD_BROWSER");
     char url[sizeof s_url];
     AcquireSRWLockShared(&s_lock);
     memcpy(url, s_url, sizeof url);
@@ -190,7 +191,7 @@ static int browser(Job *j, uint64_t app, const char *verifier, char code[160])
     struct sockaddr_in at;
     uint8_t hash[32], r[24];
     char challenge[48], state[40];
-    const char *base = getenv("NFL_DISCORD_TEST");
+    const char *base = live_env("DISCORD_TEST");
     BOOL alone = TRUE;
     const ULONGLONG since = GetTickCount64();
     const SOCKET l = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
@@ -312,7 +313,7 @@ static DWORD WINAPI job_thread(LPVOID a)
     WSADATA w;
     Talk t;
     struct sockaddr_in at;
-    const char *e = getenv("NFL_NET_BIND");
+    const char *e = live_env("NET_BIND");
     u_long on = 1;
     DWORD off = 0, ret;
     memset(&t, 0, sizeof t);

@@ -1,0 +1,48 @@
+# Our server instead of Xbox Live: the game's side, for every game
+
+Xbox Live's library was linked into each Xbox game. What the library did is the same everywhere (signing in, friends, invitations,
+finding a match, records, leaderboards), so it is answered in this folder, once. A port brings a **module**: which of its functions
+are the library's, and what only that game does. The server's side of the same split is `../server/games`.
+
+| file | |
+|---|---|
+| `live_xbox.inc` | the library's functions, answered by the server. Included by the module |
+| `live_game.h/.c` | which game this is: title id, name, the letters in front of its settings, the player's key file |
+| `live_proto.h/.c` | what game and server say to each other. The server compiles it too |
+| `live_link.h/.c` | the connection to the server, a thread of its own |
+| `live_discord.h/.c` | signing in with Discord, for the launcher |
+| `net_link.h/.c` | the connection between two copies of a game: finds the other one, carries the game's packets, compares checksums |
+| `live.cmake` | the files and libraries for a port's CMakeLists.txt |
+| `find_functions.py` | a new module's first table, by comparing two games |
+
+The code calls settings `NFL_...`; each game has its own letters there (`live_env`).
+
+## A module
+
+`../src/live.inc` is NFL 2K5's, and the example. It is included in the file with the game's replaced functions, since it needs the game's
+memory at hand (the list is at the top of `live_xbox.inc`), and has:
+
+1. The few `#define`s that `live_xbox.inc` asks for, then `#include "live_xbox.inc"`.
+2. `const LiveGame live_game = {title id, name, letters, key file};`
+3. The functions `live_game_...`: what two copies must have in common to play each other, whether a match is on, what to do with the
+   news. A game that has no use for one leaves it empty. (Without news on a page of its own: `lv_paper` is not needed.)
+4. The table, one line for each function of the library:
+   - `LIVE_FUNCTION(sub_00499D20, XOnlineTaskContinue)`: this one is that one in `live_xbox.inc`;
+   - `LIVE_TASK(...)`: begins something that is done at once; `LIVE_GIVES(sub_0049B5C6, 0, 1)`: only gives a value (here 0; 1 argument).
+     How many arguments a function has must be right: the function takes them off the stack.
+5. The game's own code where it needs a change: how it shows an error of ours (`LV_SAY_WRONG`), its challenges (`lv_tell`,
+   `lv_told`), the way into a match (`lv_meet`, `lv_meeting`, then `net_link.h`).
+
+As with every replaced function, the generated code must keep the game's own as `<name>_gen`: declare each as
+`extern void sub_XXXXXXXX_gen(void);` in the file the recompiler scans (`--exclude-manual`) and generate once more.
+
+## A new game
+
+    python live/find_functions.py <NFL's default.xbe> src/live.inc <the new default.xbe> [<its xbsymbols.txt>] > table.inc
+
+writes the table's lines with the new game's addresses. It works when both have the library of the same XDK (NFL 2K5: 5849) or a near one;
+`/* place */` marks those found by where they are instead of by their whole code: look at them. Lines with `//` were not found.
+
+Then `live.cmake` in the port's CMakeLists.txt (how: at its top), a folder for the game in `../server/games`, and the module.
+A game whose agreement before a match has another size sets `NL_AGREEMENT` for the whole program. `net_link.c` is only useful for matches
+where both sides run the same game from the same pads; signing in, friends and leaderboards do not need that.

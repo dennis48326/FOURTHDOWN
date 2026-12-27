@@ -112,7 +112,8 @@ cut short: leave saving screens first. `--no-launcher` skips it; scripted runs (
   designer, the playbook files, the exchange in the game.
 - `src/create_plays.inc`: CREATE PLAYS in the game's own menu.
 - `src/sync_test.inc`: records and replays a match (Sync test).
-- `src/netplay.inc`, `src/net_link.c`: a match between two copies of the game (Play online, Two copies).
+- `live/`: our server instead of Xbox Live, the part that is the same for every game (`live/README.md`); `src/live.inc`: NFL 2K5's part.
+- `src/netplay.inc`, `live/net_link.c`: a match between two copies of the game (Play online, Two copies).
 - `src/online_page.inc`, `src/net_overlay.cpp`: the launcher's ONLINE page; the messages over the game's picture.
 - `src/prof.c`: the `NFL_PROF` sampling profiler.
 - `src/gfx_d3d11.c`: the executor's back end (window, render targets per colour address,
@@ -397,7 +398,7 @@ Launcher page ONLINE: two PCs on one network play a match, without Xbox Live or 
   change that makes a match come out differently, or its packets), another `default.xbe`, other data (size and 64 pieces of each
   file of `vc_53450030`: a small change may slip through; the checksums during the match then end it). A third player
   is told that the host is playing.
-- The connection opened in the launcher stays open while the game loads (`src/net_link.c`, a thread of its own). Whoever leaves
+- The connection opened in the launcher stays open while the game loads (`live/net_link.c`, a thread of its own). Whoever leaves
   before the match: the host waits for somebody again, the guest is told.
 - Tests: `NFL_NET_FAKE=version|game|data`, `NFL_NET_SCRAMBLE=1` (one side: other settings than usual), `NFL_LAUNCHER_MOUSE`.
 - The game knows the players of a match by their names; two of the same name fell out of step (one side skipped a scene before the
@@ -415,13 +416,14 @@ game's own, unchanged. HOST and JOIN above work without a server as before. The 
 - Works: sign-in, Quick Match, OptiMatch, Create Match, the challenge, friends, invitations, the player's card, records of ranked
   matches, leaderboards, the latest news (the server's `latestnews.txt`, in ONLINE DESK), signing out and in, pausing and leaving a match, coming back to the menus afterwards.
 - Empty or refused, in the game's words: messages, downloads, leagues, guests, voice.
-- `src/live_proto.h/.c`: the messages, their seals (HMAC-SHA-256), sending again what was lost. The game and the server share it.
-- `src/live_link.h/.c`: the game's connection to the server, a thread of its own. The player's key: `nfl2k5_online.key`.
-- `src/live_discord.h/.c`: the launcher's Discord sign-in: opens the browser, waits for it on 127.0.0.1:32101 and hands the one-time code to
+- The game's side is in two parts: `live/` for every game (its guide, also for adding a game: `live/README.md`), `src/live.inc` for this one.
+- `live/live_proto.h/.c`: the messages, their seals (HMAC-SHA-256), sending again what was lost. The game and the server share it.
+- `live/live_link.h/.c`: the game's connection to the server, a thread of its own. The player's key: `nfl2k5_online.key`.
+- `live/live_discord.h/.c`: the launcher's Discord sign-in: opens the browser, waits for it on 127.0.0.1:32101 and hands the one-time code to
   the server, which asks Discord (`server/discord.cpp`). Tests: `NFL_DISCORD_TEST=http://127.0.0.1:<port>` (`FOURTHDOWN_DISCORD_TEST`
   for the server) a stand-in, `NFL_DISCORD_BROWSER=<file>` the page's address into a file.
-- `src/live.inc`: the game's Xbox Live library functions (0x499xxx to 0x4A6xxx), answered from that. `src/live_none.inc`: those that
-  only fail. A challenge accepted leads to `nl_open_met` (`net_link.c`): both PCs learn from the server where the other one is and
+- `live/live_xbox.inc`: Xbox Live's library functions, answered from that. Which of the game's functions they are (0x499xxx to 0x4A6xxx), and
+  those that only fail, is the table at the end of `src/live.inc`. A challenge accepted leads to `nl_open_met` (`net_link.c`): both PCs learn from the server where the other one is and
   try each other's addresses; after a while without an answer the match goes through the server. From there on it is the same match as
   with HOST / JOIN (`netplay.inc`).
 - Leaderboards (ONLINE DESK, `sub_0049A348` / `sub_0049A357`): the game's own five, 25 players a page. What they show is in the records that
@@ -430,7 +432,7 @@ game's own, unchanged. HOST and JOIN above work without a server as before. The 
   (less for the winner of a match that was cut short), which Xbox Live made a chess rating (Elo) of. Ours is made in the server (`rate`):
   start 32000 (the game's own value for somebody without one), step 640, width 8000. That is chess's 1600 / 32 / 400 times 20: a choice,
   Xbox Live's numbers are not known. A tie or a lost connection changes nothing. The player's card shows the place in NFL Overall.
-- A failed "read" never shows in the menus: a record that stays 0 for everybody was one function too many in `live_none.inc`
+- A failed "read" never shows in the menus: a record that stays 0 for everybody was one function too many among those that only fail
   (0x49A339, asked after the read is done).
 - The game draws no bar for a ping of 0 ms.
 - "Go to the Xbox Dashboard" (`xdk_XLaunchNewImageA` without a program) ends the game and opens the launcher, for an account on its
@@ -444,7 +446,7 @@ game's own, unchanged. HOST and JOIN above work without a server as before. The 
   `NFL_PAD_FILE=<file>`: a pad driven from outside while the game runs, a line each: `<button>[:<ms>]`, `wait:<ms>`,
   `shot:<file.bmp>`, `random:<number>` (presses anything; 0 = off), `quit`.
 - The server is for several games: what is particular to this one is in `server/games/nfl2k5/game.txt`; the sign-in says which game it is
-  (`LV_TITLE` in `src/live.inc`, the title id). Records, leaderboards, matches and news are apart for each game, names and friends are shared.
+  (`live_game` in `src/live.inc`, the title id). Records, leaderboards, matches and news are apart for each game, names and friends are shared.
 - The server is tested from outside with `python server/test_server.py <program>`.
 
 ## Two copies (2026-12-24)
@@ -457,7 +459,7 @@ game's own online play does the work: both run the whole match and exchange the 
 
 Go to the main menu in both and wait: the match starts by itself.
 
-- `src/net_link.c`: the connection (Winsock): hello, the host's offer, then packets with the host's secret number, from the
+- `live/net_link.c`: the connection (Winsock): hello, the host's offer, then packets with the host's secret number, from the
   one opponent only. Test settings, on what a side sends: `NFL_NET_DELAY=<ms>[:<up to so much more>]`,
   `NFL_NET_LOSS=<percent>`; `NFL_NET_BIND=127.0.0.1` keeps it on the PC (no firewall question).
 - `src/netplay.inc`: answers the game's few Xbox Live functions while a match of ours is on (match socket `0x3D1350` ..

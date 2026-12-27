@@ -50,6 +50,9 @@ add_subdirectory(${XBOXRECOMP_DIR} ${CMAKE_BINARY_DIR}/xboxrecomp)
 # is silently left out of the build and shows up as unresolved externals.
 file(GLOB RECOMP_GEN_SOURCES CONFIGURE_DEPENDS "src/recomp/gen/*.c")
 
+# Xbox Live's place: what is the same for every game (LIVE_SOURCES, LIVE_DIR, LIVE_LIBRARIES)
+include(live/live.cmake)
+
 # Core game sources
 set(GAME_SOURCES
     src/main.c
@@ -57,10 +60,6 @@ set(GAME_SOURCES
     src/d3d_hle.c        # the game's 16 Direct3D entry points
     src/gfx_d3d11.c      # Direct3D 11 back end for the NV2A executor
     src/input_sdl.c      # SDL3 gamepads (replaces the toolkit's XInput backend)
-    src/net_link.c       # the connection between two copies of the game
-    src/live_discord.c   # the launcher's Discord sign-in
-    src/live_link.c      # the connection to the server that takes Xbox Live's place
-    src/live_proto.c     # what the two say to each other
     src/net_overlay.cpp  # its messages over the picture
     src/ticker.cpp       # the real NFL's scores under the picture
     src/prof.c           # NFL_PROF sampling profiler (debug aid)
@@ -90,6 +89,7 @@ find_package(SDL3 CONFIG REQUIRED PATHS "${NFL_SDL3_DIR}" NO_DEFAULT_PATH)
 
 add_executable(${PROJECT_NAME} WIN32
     ${GAME_SOURCES}
+    ${LIVE_SOURCES}
     ${IMGUI_SOURCES}
     ${RECOMP_GEN_SOURCES}
 )
@@ -100,13 +100,14 @@ target_link_libraries(${PROJECT_NAME} PRIVATE xboxrecomp)
 # Include paths for generated recomp headers
 target_include_directories(${PROJECT_NAME} PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/src
+    ${LIVE_DIR}
     ${CMAKE_CURRENT_SOURCE_DIR}/src/recomp
     ${XBOXRECOMP_DIR}/include
     ${XBOXRECOMP_DIR}/src/kernel      # nv2a_backend.h
     ${XBOXRECOMP_DIR}/src/input       # xinput_xbox.h, keyboard.h
     ${NFL_IMGUI_DIR} ${NFL_IMGUI_DIR}/backends
 )
-target_link_libraries(${PROJECT_NAME} PRIVATE SDL3::SDL3 d3dcompiler dbghelp winmm ws2_32 iphlpapi winhttp windowscodecs ole32)
+target_link_libraries(${PROJECT_NAME} PRIVATE SDL3::SDL3 d3dcompiler dbghelp winmm ${LIVE_LIBRARIES} windowscodecs ole32)
 add_custom_command(TARGET ${PROJECT_NAME} POST_BUILD COMMAND ${CMAKE_COMMAND} -E
     copy_if_different $<TARGET_FILE:SDL3::SDL3> $<TARGET_FILE_DIR:${PROJECT_NAME}>)
 

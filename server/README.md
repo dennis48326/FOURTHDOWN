@@ -68,6 +68,8 @@ What `game.txt` can say (a line each, `#` for remarks; `server/games/nfl2k5/game
 
 A game that needs more than that needs code: so far none does.
 
+The game's own side of it, for a port that is to use this server: `live/README.md`.
+
 **From an older server:** the new one changes `accounts.txt` to a form with the games in it, once, and keeps the old file as
 `accounts-before-games.txt`. The records so far are ESPN NFL 2K5's. To go back to the older program, put that file in the place of
 `accounts.txt`; what happened since is lost then. Older versions of the game work with this server, and this version of the game
