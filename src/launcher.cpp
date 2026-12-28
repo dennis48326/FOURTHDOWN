@@ -3,6 +3,7 @@
 // game files, sound), DISPLAY (window, aspect ratio), GRAPHICS (antialiasing, anisotropic filtering),
 // CONTROLS (the keyboard map, pads found), PLAYBOOK (own plays, play_designer.inc), ONLINE (online_page.inc). KICKOFF starts the game; settings live in nfl2k5.ini.
 #include "launcher.h"
+#include "pad_icons.h"
 #include "play_library.hpp"
 
 extern "C" {
@@ -605,7 +606,15 @@ void page_graphics(Launcher& l) {
 }
 
 void page_controls(Launcher& l) {
-  (void)l;
+  heading("BUTTON ICONS");
+  {
+    static const int v[] = {NFL_ICONS_AUTO, NFL_ICONS_XBOX, NFL_ICONS_SWITCH, NFL_ICONS_PS5, NFL_ICONS_PS4};
+    static const char* const lab[] = {"AUTO", "XBOX", "SWITCH", "PS5", "PS4"};
+    static const char* const ln[] = {"By your controller", "The game's own", "Nintendo", "DualSense", "DualShock 4"};
+    tiles("icons", &l.s->icons, v, lab, ln, 5);
+  }
+  note("The buttons the game shows. AUTO goes by the first controller connected.");
+  ImGui::Dummy(ImVec2(1, 10 * g_s));
   heading("KEYBOARD");
   ImGui::PushFont(pick(g_body, kBodySizes, 16 * g_s));
   if (ImGui::BeginTable("keys", 4, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchSame)) {
@@ -803,6 +812,7 @@ extern "C" void nfl_settings_load(NflSettings* s) {
     else if (k == "aniso") s->aniso = clamp_choice(n, {1, 2, 4, 8, 16}, 1);
     else if (k == "resolution") s->scale = v == "auto" ? 0 : std::clamp(n, 1, 8);
     else if (k == "audio") s->audio = n != 0;
+    else if (k == "button_icons") s->icons = nfl_icons_from_name(v.c_str());
     else if (k == "ticker") s->ticker = n != 0;
     else if (k == "launcher") s->show_launcher = n != 0;
     else if (k == "playbook") std::snprintf(s->playbooks, sizeof s->playbooks, "%s", v.find_first_of("\\/:") == std::string::npos ? v.c_str() : "");
@@ -831,6 +841,7 @@ extern "C" void nfl_settings_save(const NflSettings* s) {
   if (s->scale) f << s->scale; else f << "auto";
   f << "\n";
   f << "audio=" << (s->audio ? 1 : 0) << "\n";
+  f << "button_icons=" << nfl_icons_names[s->icons] << "\n";
   f << "ticker=" << (s->ticker ? 1 : 0) << "\n";
   f << "launcher=" << (s->show_launcher ? 1 : 0) << "\n";
   f << "playbook=" << s->playbooks << "\n";

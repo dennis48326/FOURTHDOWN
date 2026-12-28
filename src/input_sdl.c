@@ -23,10 +23,38 @@
 
 #include "xinput_xbox.h"
 #include "keyboard.h"
+#include "pad_icons.h"
 
 static SDL_Gamepad *s_pads[XBOX_MAX_CONTROLLERS];
 static DWORD        s_packet[XBOX_MAX_CONTROLLERS];
 static XBOX_GAMEPAD s_last[XBOX_MAX_CONTROLLERS];
+
+/* The button pictures: NFL_BUTTON_ICONS (the launcher's choice), else those of
+ * the first controller connected. Not of the one used last: two players with
+ * different ones would see the pictures change all the time. */
+static volatile int s_icons = NFL_ICONS_XBOX;
+
+int nfl_pad_icons(void)
+{
+    static int choice = -1;
+    if (choice < 0)
+        choice = nfl_icons_from_name(getenv("NFL_BUTTON_ICONS"));
+    return choice != NFL_ICONS_AUTO ? choice : s_icons;
+}
+
+static int icons_of(SDL_Gamepad *g)
+{
+    switch (SDL_GetGamepadType(g)) {
+    case SDL_GAMEPAD_TYPE_PS5: return NFL_ICONS_PS5;
+    case SDL_GAMEPAD_TYPE_PS4: return NFL_ICONS_PS4;
+    case SDL_GAMEPAD_TYPE_PS3: return NFL_ICONS_PS3;
+    case SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_PRO:
+    case SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_JOYCON_LEFT:
+    case SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_JOYCON_RIGHT:
+    case SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_JOYCON_PAIR: return NFL_ICONS_SWITCH;
+    default: return NFL_ICONS_XBOX;
+    }
+}
 
 static void refresh_pads(void)
 {
@@ -52,11 +80,16 @@ static void refresh_pads(void)
         if (!open && slot >= 0) {
             s_pads[slot] = SDL_OpenGamepad(ids[k]);
             if (s_pads[slot])
-                fprintf(stderr, "[INPUT] port %d: %s\n", slot + 1,
-                        SDL_GetGamepadName(s_pads[slot]));
+                fprintf(stderr, "[INPUT] port %d: %s (%s buttons)\n", slot + 1,
+                        SDL_GetGamepadName(s_pads[slot]), nfl_icons_names[icons_of(s_pads[slot])]);
         }
     }
     SDL_free(ids);
+    for (int i = 0; i < XBOX_MAX_CONTROLLERS; i++)
+        if (s_pads[i]) {            /* (none left: the last one's stay) */
+            s_icons = icons_of(s_pads[i]);
+            break;
+        }
 }
 
 /* SDL key -> Windows virtual key, the toolkit's key-table index. */

@@ -34,6 +34,7 @@
 #include <SDL3/SDL.h>
 
 #include "gfx_d3d11.h"
+#include "pad_icons.h"
 #include <io.h>
 #include <share.h>
 #include "nv2a_backend.h"
@@ -619,6 +620,7 @@ typedef struct {
     uint32_t faces;        /* 6: a cube map (TextureCube view), else 1 */
     uint32_t palette;      /* P8 (0x0B): the palette's address, else 0 */
     uint32_t levels;       /* mip levels uploaded */
+    int      sheet;        /* one of the game's button sheets (pad_icons.h), else 0 */
 } TexEntry;
 
 #define MAX_TEX 2048
@@ -783,6 +785,45 @@ static struct { int on; uint32_t frame; uint64_t calls, scanned, ns, frames; } s
 
 static ID3D11ShaderResourceView *texture_view_body(const Nv2aTexture *t);
 
+/* What to draw a cached texture with: itself, or for a sheet of buttons the
+ * copy with the pictures for the controller in use, as many times larger as
+ * the game is rendered (pad_icons.c). Made again when either changes. */
+static uint32_t *s_pad_texels[PAD_SHEETS + 1];
+
+static ID3D11ShaderResourceView *entry_view(TexEntry *e)
+{
+    static struct { ID3D11ShaderResourceView *srv; int style; uint32_t k; } made[PAD_SHEETS + 1];
+    int style = e->sheet ? nfl_pad_icons() : NFL_ICONS_XBOX;
+    if (style == NFL_ICONS_XBOX)
+        return e->srv;
+    if (made[e->sheet].style != style || made[e->sheet].k != s_scale) {
+        D3D11_TEXTURE2D_DESC d = {0};
+        D3D11_SUBRESOURCE_DATA init = {0};
+        ID3D11Texture2D *tex = NULL;
+        ID3D11ShaderResourceView *srv = NULL;
+        d.Width = e->width * s_scale; d.Height = e->height * s_scale;
+        uint32_t *px = (uint32_t *)malloc((size_t)d.Width * d.Height * 4);
+        if (!px)
+            return e->srv;
+        pad_icons_draw(e->sheet, style, s_pad_texels[e->sheet], (int)e->width, (int)e->height, (int)s_scale, px);
+        d.MipLevels = d.ArraySize = d.SampleDesc.Count = 1;
+        d.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+        d.Usage = D3D11_USAGE_IMMUTABLE;
+        d.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+        init.pSysMem = px; init.SysMemPitch = d.Width * 4;
+        if (SUCCEEDED(ID3D11Device_CreateTexture2D(s_dev, &d, &init, &tex))) {
+            ID3D11Device_CreateShaderResourceView(s_dev, (ID3D11Resource *)tex, NULL, &srv);
+            ID3D11Texture2D_Release(tex);
+        }
+        free(px);
+        if (made[e->sheet].srv) ID3D11ShaderResourceView_Release(made[e->sheet].srv);
+        made[e->sheet].srv = srv;
+        made[e->sheet].style = style;
+        made[e->sheet].k = s_scale;
+    }
+    return made[e->sheet].srv ? made[e->sheet].srv : e->srv;
+}
+
 static ID3D11ShaderResourceView *texture_view(const Nv2aTexture *t)
 {
     ID3D11ShaderResourceView *v;
@@ -893,7 +934,7 @@ static ID3D11ShaderResourceView *texture_view_body(const Nv2aTexture *t)
                 && c->color == t->color && c->pitch == t->pitch && c->faces == faces
                 && c->palette == pal && c->levels == levels && c->raw == h && c->srv) {
             c->last_used = s_frame;
-            return c->srv;
+            return entry_view(c);
         }
     }
     for (int i = 0; h && i < s_ntex; i++) {
@@ -904,7 +945,7 @@ static ID3D11ShaderResourceView *texture_view_body(const Nv2aTexture *t)
                 && c->palette == pal && c->levels == levels && c->raw == h && c->srv) {
             c->last_used = s_frame;
             s_tex_index[slot] = (uint32_t)i;
-            return c->srv;
+            return entry_view(c);
         }
     }
     raw = h;
@@ -1013,7 +1054,7 @@ static ID3D11ShaderResourceView *texture_view_body(const Nv2aTexture *t)
         e->last_used = s_frame;
         e->raw = raw;
         s_tex_index[slot] = (uint32_t)(e - s_tex);
-        return e->srv;
+        return entry_view(e);
     }
     if (!e) {
         if (s_ntex < MAX_TEX) {
@@ -1070,10 +1111,15 @@ static ID3D11ShaderResourceView *texture_view_body(const Nv2aTexture *t)
         }
     s_tm.up += qpc_now() - t0;
     e->hash = h;
+    e->sheet = faces == 1 && levels == 1 && t->normalized ? pad_icons_sheet(h, t->width, t->height) : 0;
+    if (e->sheet && !s_pad_texels[e->sheet] && (s_pad_texels[e->sheet] = (uint32_t *)malloc(n * 4)) != NULL)
+        memcpy(s_pad_texels[e->sheet], s_decode, n * 4);
+    if (e->sheet && !s_pad_texels[e->sheet])
+        e->sheet = 0;
     e->raw = raw;
     e->last_used = s_frame;
     s_tex_index[slot] = (uint32_t)(e - s_tex);
-    return e->srv;
+    return entry_view(e);
 }
 
 /* ── State objects ─────────────────────────────────────────────────────── */

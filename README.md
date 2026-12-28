@@ -177,6 +177,19 @@ console: see Memory below).
   at depth 0, were clipped away for the whole visit (pressing A on QUICK GAME within about
   1.5 s of the main menu appearing).
 
+## Button icons
+
+The game shows Xbox buttons. With a Nintendo Switch or PlayStation controller it shows that controller's instead
+(`src/pad_icons.c`): B A Y X, L R ZL ZR, + -, or cross, circle, square, triangle, L1 R1 L2 R2 and OPTIONS / SHARE (PS4), their
+symbols (PS5), START / SELECT (PS3). An icon stands for the button in the same place: the Xbox's A is the Switch's B.
+
+- The launcher's CONTROLS page, `button_icons=` in `nfl2k5.ini` or `NFL_BUTTON_ICONS`: `auto` (the first controller
+  connected, also when it is plugged in later), `xbox`, `switch`, `ps5`, `ps4`, `ps3`.
+- The game keeps its buttons on four sheets, known by their texels. The renderer draws with a copy of the sheet, as much larger
+  as the game is rendered, where the buttons are drawn over from shapes in the code; no picture is stored or taken from
+  anywhere. A sheet that is missing would go on showing Xbox buttons (`NFL_DUMP_TEX=<dir>` finds it).
+- Not changed: the pictures of a whole controller (team select, controller setup) and the training films.
+
 ## Debug switches (this project)
 
 `NFL_TRACE_D3D`, `NFL_SHOT=<frame>:<file.bmp>,...` (+ `NFL_SHOT_RAW=1`), `NFL_TRACE_GAMMA`,

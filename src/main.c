@@ -45,6 +45,7 @@
 
 #include "gfx_d3d11.h"
 #include "launcher.h"
+#include "pad_icons.h"
 
 /*
  * If xboxrecomp.h is not an umbrella header in your setup, include
@@ -358,6 +359,7 @@ static void apply_settings(const NflSettings *s, int overwrite)
     snprintf(buf, sizeof buf, "%d", s->aniso);
     set_option("NFL_ANISO", s->aniso > 1 ? buf : NULL, overwrite);
     set_option("NFL_TICKER", s->ticker ? "1" : NULL, overwrite);
+    set_option("NFL_BUTTON_ICONS", nfl_icons_names[s->icons], overwrite);
     set_option("RECOMP_MUTE", s->audio ? NULL : "1", overwrite);
     snprintf(buf, sizeof buf, "%d", s->scale);
     set_option("NFL_RENDER_SCALE", s->scale ? buf : "auto", overwrite);

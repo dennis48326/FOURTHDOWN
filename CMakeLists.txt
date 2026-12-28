@@ -59,6 +59,7 @@ set(GAME_SOURCES
     src/recomp_manual.c
     src/d3d_hle.c        # the game's 16 Direct3D entry points
     src/gfx_d3d11.c      # Direct3D 11 back end for the NV2A executor
+    src/pad_icons.c      # button pictures for Switch and PlayStation controllers
     src/input_sdl.c      # SDL3 gamepads (replaces the toolkit's XInput backend)
     src/net_overlay.cpp  # its messages over the picture
     src/ticker.cpp       # the real NFL's scores under the picture
