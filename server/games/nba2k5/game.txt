@@ -1,0 +1,13 @@
+# ESPN NBA 2K5, for the server (README.md, "Games"). The numbers of boards and values are the game's own.
+title 53450031
+name ESPN NBA 2K5
+
+# (the game also keeps a player's last opponents, as values of a board 2 that it shows nowhere)
+board 1 NBA Overall
+
+# value 1 counts the ranked matches: with the first one a player is in it
+matches 1
+# among equals, more of this comes first: value 2, the wins
+then 1 2
+# a rating as in chess, made here: the same as in ESPN NFL 2K5
+rating 1 32000 640 8000
