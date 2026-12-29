@@ -205,7 +205,7 @@ static void pump(void)
         } else say_login();
     } else if (L.state == LL_ON) {
         lv_pipe_run(&L.pipe, t, 5000, put, NULL);
-        if (t - L.pipe.heard > LL_SILENCE) failed(LV_LOST);
+        if (GetTickCount64() - L.pipe.heard > LL_SILENCE) failed(LV_LOST);      /* (not t: what came just now was heard after it) */
     }
 }
 

@@ -503,9 +503,9 @@ static void pump(void)
         if (L.met && bytes == sizeof(LvMet) && p.h.magic == LV_MEET_MAGIC && is(&from, &L.server)) met((const LvMet *)&p);
         else if (bytes >= (int)sizeof p.h && p.h.magic == NL_MAGIC) take(&p, bytes - (int)sizeof p.h, &from);
     }
-    if (L.met && L.state != NL_GONE) look_for_him(t);
+    if (L.met && L.state != NL_GONE) look_for_him(now_ms());
     if ((L.state == NL_CALLING || (L.met && L.state == NL_WAITING)) && t - L.since > NL_ANSWER) gone(NL_NO_ANSWER);
-    if (L.state == NL_CONNECTED && t - L.heard > NL_ALIVE) gone(NL_SILENT);
+    if (L.state == NL_CONNECTED && now_ms() - L.heard > NL_ALIVE) gone(NL_SILENT);      /* (not t: what came just now was heard after it) */
     if (t - L.said < NL_AGAIN) return;
     L.said = t;
     if (L.state == NL_CALLING) send_packet(K_HELLO, &L.me, sizeof L.me);
