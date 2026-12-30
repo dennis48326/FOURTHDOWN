@@ -2,6 +2,7 @@
 #include "blaze.hpp"
 
 #include <algorithm>
+#include <cctype>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -158,12 +159,16 @@ std::string Field::words(int depth) const {
     case Type: std::snprintf(t, sizeof t, "%lld/%lld", (long long)more[0], (long long)n); return t;
     case Id: std::snprintf(t, sizeof t, "%lld/%lld/%lld", (long long)more[0], (long long)more[1], (long long)n); return t;
     case Real: std::snprintf(t, sizeof t, "%g", real); return t;
-    case Struct: case List: case Map: case Union:
-      s = kind == List ? "[" : kind == Union ? "(" + std::to_string(n) + ")" : "{";
+    case Struct: case List: case Map: case Union: case Generic:
+      s = kind == List ? "[" : kind == Union ? "(" + std::to_string(n) + ")" : kind == Generic ? "<" + std::to_string(n) + ">{" : "{";
       for (const auto& [k, v] : in) { if (s.size() > 1) s += " "; if (!k.empty()) s += k + "="; s += v.words(depth + 1); }
       return s + (kind == List ? "]" : kind == Union ? "" : "}");
     default: return "?";
   }
+}
+
+bool name_before(const std::string& a, const std::string& b) {
+  return std::lexicographical_compare(a.begin(), a.end(), b.begin(), b.end(), [](unsigned char x, unsigned char y) { return std::tolower(x) < std::tolower(y); });
 }
 
 Tdf& Tdf::head(const char* tag, int kind) {
@@ -193,7 +198,9 @@ Tdf& Tdf::texts(const char* tag, const std::map<std::string, std::string>& v) {
   b += char(Field::Text);
   b += char(Field::Text);
   integer(int64_t(v.size()));
-  for (const auto& [k, x] : v) text(k).text(x);
+  std::vector<std::pair<std::string, std::string>> all(v.begin(), v.end());
+  std::sort(all.begin(), all.end(), [](const auto& x, const auto& y) { return name_before(x.first, y.first); });
+  for (const auto& [k, x] : all) text(k).text(x);
   return *this;
 }
 Tdf& Tdf::numbers(const char* tag, const std::vector<int64_t>& v) {
@@ -226,7 +233,9 @@ Tdf& Tdf::map(const char* tag, const std::vector<std::pair<std::string, Tdf>>& v
   b += char(Field::Text);
   b += char(Field::Struct);
   integer(int64_t(v.size()));
-  for (const auto& [k, x] : v) { text(k); b += x.b; b += '\0'; }
+  auto all = v;
+  std::sort(all.begin(), all.end(), [](const auto& x, const auto& y) { return name_before(x.first, y.first); });
+  for (const auto& [k, x] : all) { text(k); b += x.b; b += '\0'; }
   return *this;
 }
 
@@ -274,7 +283,7 @@ Tdf& Tdf::value(const Field& v) {
 
 namespace {
 enum { kAnswer = 1, kNews = 2, kError = 3 };
-enum { kAuthentication = 1, kGames = 4, kRooms = 21, kRedirector = 5, kStats = 7, kUtil = 9, kCensus = 10, kMessaging = 15, kOptions = 2249, kTicker = 2262, kOnlinePass = 2268, kUserSessions = 0x7802 };
+enum { kAuthentication = 1, kGames = 4, kRooms = 21, kRedirector = 5, kStats = 7, kUtil = 9, kCensus = 10, kMessaging = 15, kReports = 28, kOptions = 2249, kTicker = 2262, kOnlinePass = 2268, kUserSessions = 0x7802 };
 constexpr uint16_t kNoSuchCommand = 0x4003;
 constexpr uint32_t kXbox = 4;                          // the kind of computer
 }
@@ -335,7 +344,8 @@ void Blaze::handle(const Ask& a) {
     case kRooms: return rooms(a);
     case kTicker: return a.command == 2 ? answer(a, Tdf().num("MSGS", 0)) : a.command == 3 ? answer(a, {}) : unknown(a);
     case kOnlinePass: return a.command == 3 ? answer(a, {}) : unknown(a);
-    case kStats: return a.command == 15 || a.command == 3 ? answer(a, {}) : unknown(a);
+    case kStats: return stats(a);
+    case kReports: return reports(a);
     case kMessaging: return letters(a);
     case kCensus:                                      // the counts in the menus: 1 he wants them, 2 no more
       if (a.command != 1 && a.command != 2) return unknown(a);

@@ -16,7 +16,7 @@ constexpr int kTalkMost = 15;                                                  /
 enum { kPreGame = 130, kInGame = 131, kConnecting = 2, kConnected = 4 };              // of a match; of a player
 enum { kLost = 1, kLeft = 6 };                                                        // why somebody is out
 enum { kMesh = 130, kLanguage = 0x656E5553 };
-enum { kOpenToList = 1, kOpenToSearch = 2 };                                          // a match's settings
+enum { kOpenToList = 1, kOpenToSearch = 2, kRanked = 0x20 };                                          // a match's settings
 enum { kNoGame = 1, kFull = 4, kNotIn = 5 };                                          // errors: the game shows the same box for all
 constexpr size_t kGamesEach = 4, kRoomsEach = 4, kLists = 8, kAttrs = 100;
 constexpr int kMostPlayers = 32;
@@ -172,6 +172,7 @@ bool Blaze::enter(BlazeGame& g, const Field& q, const std::function<void(Tdf&)>&
   news.b += about_player(g, p).b;
   to_all(g, 21, news.close());
   g.players.push_back(p);
+  if (g.state == kInGame) played(g);
   Tdf t;
   std::vector<Tdf> all;
   for (const auto& x : g.players) all.push_back(about_player(g, x));
@@ -199,8 +200,9 @@ void Blaze::open_game(const Ask& a) {
 void Blaze::join(const Ask& a) {
   BlazeWorld& w = host_.world();
   auto i = w.games.find(a.q["GID"].n);
-  if (i == w.games.end() && a.q["USER.ID"].n)                                         // (to somebody, wherever he is)
-    i = std::find_if(w.games.begin(), w.games.end(), [&](auto& x) { return x.second.player(uint64_t(a.q["USER.ID"].n)); });
+  // To somebody, wherever he is: after an invitation with only the XUID. The first is the match itself, a later one may be for talking.
+  if (const uint64_t who = uint64_t(a.q["USER.ID"].n ? a.q["USER.ID"].n : a.q["USER.EXID"].n); i == w.games.end() && who)
+    i = std::find_if(w.games.begin(), w.games.end(), [&](auto& x) { return x.second.player(who); });
   if (!in_ || i == w.games.end()) return answer(a, {}, kNoGame);
   BlazeGame& g = i->second;
   if (g.player(xuid_) || host_.strangers(g.players[0].xuid)) return answer(a, {}, kNoGame);
@@ -213,6 +215,7 @@ void Blaze::drop_out(BlazeGame& g, uint64_t xuid, int64_t why, int64_t more) {
   const auto i = std::find_if(g.players.begin(), g.players.end(), [&](const auto& p) { return p.xuid == xuid; });
   if (i == g.players.end()) return;
   const bool host = i == g.players.begin();
+  if (g.state == kInGame && g.players.size() > 1) left_match(g.report, xuid);
   to_all(g, 40, Tdf().num("CNTX", more).num("GID", g.id).num("PID", int64_t(xuid)).num("REAS", why));
   g.players.erase(i);
   for (auto r = g.reach.begin(); r != g.reach.end();) r = r->first == xuid || r->second == xuid ? g.reach.erase(r) : std::next(r);
@@ -228,6 +231,14 @@ void Blaze::end_game(int64_t id, int64_t why) {
   w.games.erase(i);
   changed(g, true);
   if (g.players.empty() || g.settings & kOpenToList) host_.tell(error_words("ends match", id));
+}
+
+// Whose results of it are to be counted (blaze_stats.cpp).
+void Blaze::played(const BlazeGame& g) {
+  auto& all = host_.world().results;
+  while (all.size() > 500) all.erase(all.begin());
+  all[g.report].ranked = (g.settings & kRanked) != 0;
+  for (const auto& p : g.players) all[g.report].were.insert(p.xuid);
 }
 
 void Blaze::games(const Ask& a) {
@@ -264,7 +275,7 @@ void Blaze::games(const Ask& a) {
       if (!host) return answer(a, {}, kNotIn);
       answer(a, Tdf().num("GID", id));
       return end_game(id, q["REAS"].n);
-    case 3: return only_host([&] { g.state = q["GSTA"].n; to_all(g, 100, Tdf().num("GID", id).num("GSTA", g.state)); });
+    case 3: return only_host([&] { g.state = q["GSTA"].n; if (g.state == kInGame) played(g); to_all(g, 100, Tdf().num("GID", id).num("GSTA", g.state)); });
     case 4: return only_host([&] { g.settings = q["GSET"].n; to_all(g, 110, Tdf().num("ATTR", g.settings).num("GID", id)); });
     case 5: return only_host([&] {
       for (size_t k = 0; k < 2 && k < q["PCAP"].in.size(); ++k) g.room[k] = std::clamp<int64_t>(q["PCAP"].in[k].second.n, 0, kMostPlayers);
@@ -281,6 +292,7 @@ void Blaze::games(const Ask& a) {
       p->attrs.kind = Field::Map;
       p->attrs.more[0] = p->attrs.n = Field::Text;
       for (const auto& [k, v] : all) { Field f; f.kind = Field::Text; f.s = v; p->attrs.in.emplace_back(k, f); }
+      std::sort(p->attrs.in.begin(), p->attrs.in.end(), [](const auto& x, const auto& y) { return name_before(x.first, y.first); });
       answer(a, {});
       return to_all(g, 90, Tdf().texts("ATTR", texts(q["ATTR"])).num("GID", id).num("PID", q["PID"].n));
     }
@@ -319,7 +331,11 @@ void Blaze::games(const Ask& a) {
         if (xuid_ == first || other == first) out.push_back(xuid_ == first ? other : xuid_);
         else if (!g.reach.count({xuid_, other})) out.push_back(g.player(xuid_) > g.player(other) ? xuid_ : other);     // two guests: the later one cannot come
       }
-      for (uint64_t who : out) if (w.games.count(id)) drop_out(g, who, kLost, 0);
+      for (uint64_t who : out)
+        if (w.games.count(id)) {
+          if (who == xuid_ && g.state == kInGame) w.results[g.report].left.insert(who), w.results[g.report].counted.insert(who);  // (his host is gone: not his fault)
+          drop_out(g, who, kLost, 0);
+        }
       if (!w.games.count(id)) return;
       // Somebody is in when he and each of those before him have a connection, and both of their games say so. (With only one
       // of them, the other game would start without it.)

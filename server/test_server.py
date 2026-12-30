@@ -282,6 +282,7 @@ def main():
     limits(program)
     xbox360(program)
     matches(program)
+    results(program)
     discord(program)
     shutil.rmtree(data, ignore_errors=True)
     print('%d failed' % failed if failed else 'everything passed')
@@ -803,6 +804,10 @@ def tdf(*fields):
             out += b'\1' + number(len(v) + 1) + v.encode() + b'\0'
         elif isinstance(v, dict):               # texts by name
             out += b'\5\1\1' + number(len(v)) + b''.join(number(len(x) + 1) + x.encode() + b'\0' for kv in v.items() for x in kv)
+        elif isinstance(v, tuple) and v and v[0] == 'by number':        # messages: number, fields, number, fields ...
+            out += b'\5\0\3' + number(len(v) // 2) + b''.join(number(v[i]) + tdf(*v[i + 1]) + b'\0' for i in range(1, len(v), 2))
+        elif isinstance(v, tuple) and v and v[0] == 'class':             # one of a class of its own: the class's number, field
+            out += b'\7\1' + number(v[1]) + tdf(v[2]) + b'\0'
         elif isinstance(v, tuple):              # a list, all of one kind; or the kind and number of something ('of', part, kind)
             if v and v[0] == 'of':
                 out += b'\x08' + number(v[1]) + number(v[2])
@@ -983,8 +988,8 @@ def untdf(b):
 
 class Game:
     """A copy of Tiger Woods with its connection to EA's server."""
-    def __init__(self, name):
-        self.p = Player(name, port=PORT360, title=TW14)
+    def __init__(self, name, secret=None):
+        self.p = Player(name, port=PORT360, title=TW14, **({'secret': secret} if secret else {}))
         assert self.p.login(), self.p.why
         self.id, self.got, self.news, self.answers, self.asked = self.p.xuid, b'', [], {}, 0
         self.p.say(WIRE, bytes([1, 1]) + b'blaze.ea.com:10041')
@@ -1186,6 +1191,91 @@ def matches(program):
         check('rubbish instead of packets', server.poll() is None and ann.p.alive() and ben.p.alive())
         r = [host.ask(4, 1, ('PCAP', (4, 0)), ('GVER', 'v1'))[0] for _ in range(6)]
         check('EA: not any number of matches', r[0] == 0 and r[-1] != 0, r)
+    finally:
+        if server.poll() is None:
+            stop(server)
+        shutil.rmtree(data, ignore_errors=True)
+
+
+def results(program):
+    """What is counted of matches: the players' statistics and the leaderboards."""
+    data = tempfile.mkdtemp(prefix='fourthdown-test-')
+    server = start(program, data)
+    own = lambda who: dict(zip(names, who.ask(7, 5, ('EID', (who.id,)), ('NAME', 'playerstats'))[1]['KSSV']['No_Scope_Defined']['STAT'][0]['STAT']))
+
+    def report(who, number, scores, **his):
+        return who.ask(28, 1, ('FNSH', 1), ('PRVT', ('class', 3389482310, ('PRVT', sorted(his.items())))),
+                       ('RPRT', [('GAME', ('class', 2086059867, ('GAME', [('PLYR', ('by number', *sum(((p.id, [('SCOR', s)]) for p, s in scores.items()), ())))]))), ('GRID', number), ('GTYP', 'tigerStrokePlay')]))[0]
+
+    def match(host, *others, ranked=True):
+        game = host.ask(4, 1, ('ATTR', {'course': '2'}), ('GSET', 0x2F if ranked else 3), ('GVER', 'v1'), ('PCAP', (4, 0)))[1]['GID']
+        host.ask(4, 15, ('GID', game), ('XSES', 'x'))
+        host.ask(4, 3, ('GID', game), ('GSTA', 130))
+        for o in others:
+            o.ask(4, 9, ('GID', 0), ('USER', [('EXID', host.id), ('ID', 0)]))         # (as after an invitation)
+        host.ask(4, 3, ('GID', game), ('GSTA', 131))
+        return game
+
+    try:
+        ann, ben, cat = Game('Ann'), Game('Ben'), Game('Cat')
+        r = ann.ask(7, 4, ('NAME', 'playerstats'))[1]
+        names = [c['NAME'] for c in r['STAT']]
+        check('results: the statistics there are', len(names) > 10 and 'WINS' in names and own(ann)['WINS'] == '0' and own(ann)['BEST9'] == '-', (names, own(ann)))
+        game = match(ann, ben)
+        check('results: nothing from who was not there', report(cat, game, {ann: 1, cat: 500}, HOLS=9, STRK=1) != 0)
+        ann.news.clear()
+        e = report(ann, game, {ann: 460, ben: 457}, HOLS=9, STRK=40, BIRD=2, LDRV=290)
+        r = ann.told(28, 114)
+        check('results: the game hears that it is in', e == 0 and r and r['GRID'] == game and r['EROR'] == 0, (e, r))
+        report(ann, game, {ann: 460, ben: 457}, HOLS=9, STRK=40, BIRD=2, LDRV=290)
+        report(ben, game, {ann: 460, ben: 457}, HOLS=9, STRK=43, BIRD=1, LDRV=301)
+        ben.ask(4, 11, ('GID', game), ('PID', ben.id), ('REAS', 6))
+        a, b = own(ann), own(ben)
+        check('results: won, and counted once', (a['ROUNDS'], a['WINS'], a['LOSSES'], a['BIRDIES'], a['BEST9'], a['DRIVE']) == ('1', '1', '0', '2', '40', '290'), a)
+        check('results: lost, but he has not left', (b['ROUNDS'], b['WINS'], b['LOSSES'], b['QUITS'], b['BEST9'], b['BEST18']) == ('1', '0', '1', '0', '43', '-'), b)
+        ann.ask(4, 11, ('GID', game), ('PID', ann.id), ('REAS', 6))
+        game = match(ann, ben, cat)
+        ben.ask(4, 11, ('GID', game), ('PID', ben.id), ('REAS', 6))
+        b = own(ben)
+        check('results: who leaves has lost', (b['ROUNDS'], b['LOSSES'], b['QUITS'], b['BEST9']) == ('2', '2', '1', '43'), b)
+        report(ann, game, {ann: 457, ben: 499, cat: 457}, HOLS=9, STRK=43)
+        report(cat, game, {ann: 457, ben: 499, cat: 457}, HOLS=9, STRK=43)
+        a, c = own(ann), own(cat)
+        check('results: and the others play on; the same score is a tie', a['TIES'] == c['TIES'] == '1' and a['WINPCT'] == '50%' and a['BEST9'] == '40', (a, c))
+        ann.ask(4, 11, ('GID', game), ('PID', ann.id), ('REAS', 6))
+        a, b = own(ann), own(ben)
+        game = match(ann, ben)
+        ben.ask(4, 29, ('GID', game), ('TARG', ([('PID', ann.id), ('STAT', 0)],)))
+        ann.ask(4, 11, ('GID', game), ('PID', ann.id), ('REAS', 6))
+        check('results: a host who is gone is not the fault of his guest', own(ann) == a and own(ben) == b, (own(ann), own(ben)))
+        game = match(ann, ben)
+        ann.ask(4, 29, ('GID', game), ('TARG', ([('PID', ben.id), ('STAT', 0)],)))
+        ann.ask(4, 11, ('GID', game), ('PID', ann.id), ('REAS', 6))
+        check('results: a guest who is gone has lost', own(ann) == a and own(ben)['QUITS'] == '2', (own(ann), own(ben)))
+        b = own(ben)
+        game = match(ann, ben, ranked=False)
+        ann.news.clear()
+        e = report(ann, game, {ann: 460, ben: 457}, HOLS=9, STRK=20)
+        ben.ask(4, 11, ('GID', game), ('PID', ben.id), ('REAS', 6))
+        check('results: an unranked match does not count', e == 0 and ann.told(28, 114) and own(ann) == a and own(ben) == b, (own(ann), own(ben)))
+        ann.news.clear()
+        e, r = ann.ask(7, 17, ('NAME', 'main'))
+        tree = [ann.told(7, 51)]
+        while tree[-1] and not tree[-1]['LAST']:
+            tree.append(ann.told(7, 51))
+        check('leaderboards: which there are', e == 0 and tree[-1] and tree[0]['CHDS'] == 2 and [tree[n['CHDS'] - 1]['NAME'] for n in (tree[0], tree[tree[0]['CHDS'] - 1])] == ['MATCHES', 'MATCHES.'] and tree[-1]['NAME'] == 'LB_DRIVE' and tree[-1]['CHDS'] == 0, tree)
+        r = ann.ask(7, 12, ('COUN', 10), ('NAME', 'LB_BEST9'), ('STRT', 1))[1]['LDLS']
+        check('leaderboards: the best first', [(x['RANK'], x['ENAM'], x['RSTA']) for x in r] == [(1, 'Ann', '40'), (2, 'Ben', '43'), (2, 'Cat', '43')], r)
+        r = ann.ask(7, 13, ('CENT', ben.id), ('COUN', 1), ('NAME', 'LB_DRIVE'))[1]['LDLS']
+        check('leaderboards: around a player', [(x['RANK'], x['ENAM']) for x in r] == [(1, 'Ben')], r)
+        r = ann.ask(7, 14, ('IDLS', (cat.id, ann.id)), ('NAME', 'LB_BEST9'))[1]['LDLS']
+        check('leaderboards: friends alone, with their real ranks', [(x['RANK'], x['ENAM']) for x in r] == [(1, 'Ann'), (2, 'Cat')], r)
+        check('leaderboards: one that is not there', ann.ask(7, 12, ('COUN', 10), ('NAME', 'x'), ('STRT', 1))[0] != 0)
+        time.sleep(5.5)
+        stop(server)
+        server = start(program, data)
+        ann = Game('Ann', ann.p.secret)
+        check('results: still there after a restart', own(ann)['WINS'] == '1' and own(ann)['ROUNDS'] == '2', own(ann))
     finally:
         if server.poll() is None:
             stop(server)

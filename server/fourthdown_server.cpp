@@ -419,6 +419,8 @@ struct EaHost : BlazeHost {                // what a connection of his game to i
   explicit EaHost(Client& of) : c(of) {}
   Kept& kept(u64 xuid) override;
   void changed(u64) override { g_dirty = true; }
+  Kept* kept_of(u64 xuid) override;
+  void everybody(const std::function<void(u64, const std::string&, const Kept&)>& each) override;
   const std::map<std::string, Kept>& config() override;
   void note(const std::string& text) override;
   void tell(const std::string& text) override;
@@ -442,6 +444,10 @@ struct Client {
   std::map<u8, std::unique_ptr<Blaze>> wires;
 };
 Kept& EaHost::kept(u64) { return c.a->kept[c.game->title]; }
+Kept* EaHost::kept_of(u64 xuid) { Account* o = account(xuid); return o ? &o->kept[c.game->title] : nullptr; }
+void EaHost::everybody(const std::function<void(u64, const std::string&, const Kept&)>& each) {
+  for (const auto& [x, a] : g_accounts) if (const auto i = a->kept.find(c.game->title); i != a->kept.end()) each(x, a->name, i->second);
+}
 const std::map<std::string, Kept>& EaHost::config() { return c.game->ea; }
 void EaHost::note(const std::string& text) { if (g_opt.verbose) log("%s: %s", c.a->name.c_str(), text.c_str()); }
 void EaHost::tell(const std::string& text) { log("%s: %s", c.a->name.c_str(), text.c_str()); }

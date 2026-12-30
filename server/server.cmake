@@ -26,6 +26,7 @@ add_executable(fourthdown-server
     ${CMAKE_CURRENT_LIST_DIR}/discord.cpp
     ${CMAKE_CURRENT_LIST_DIR}/blaze.cpp
     ${CMAKE_CURRENT_LIST_DIR}/blaze_games.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/blaze_stats.cpp
     ${CMAKE_CURRENT_LIST_DIR}/../live/live_proto.c)
 target_include_directories(fourthdown-server PRIVATE ${CMAKE_CURRENT_LIST_DIR} ${CMAKE_CURRENT_LIST_DIR}/../live)
 target_compile_features(fourthdown-server PRIVATE cxx_std_17 c_std_99)

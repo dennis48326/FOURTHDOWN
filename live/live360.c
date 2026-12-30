@@ -16,6 +16,7 @@
 #define L3_MOST (4 << 20)               /* bytes the game does not take */
 #define L3_PEERS 64                     /* ports of other players */
 #define L3_BOUND 16
+#define L3_INVITES 32
 
 typedef struct { char host[200]; uint16_t port, here; SOCKET s; } Host;
 typedef struct {
@@ -39,6 +40,8 @@ static struct {
     int hosts;
     L3Friend friend_[L3_FRIENDS];
     int friends;
+    LvInviteDo invite[L3_INVITES];      /* to be sent */
+    int invites;
     Peer peer[L3_PEERS];
     int peers;
     struct { uint16_t port, here; } bound[L3_BOUND];
@@ -287,8 +290,32 @@ static void friend_is(const uint8_t *b, int bytes)
         memcpy(G.friend_[i].name, m.name, 16);
         G.friend_[i].name[15] = 0;
         G.friend_[i].state = m.state;
+        G.friend_[i].session = m.session;
     }
     ReleaseSRWLockExclusive(&s_lock);
+}
+
+void l3_invite(int what, uint64_t xuid, uint64_t session)
+{
+    AcquireSRWLockExclusive(&s_lock);
+    if (G.on && G.invites < L3_INVITES) {
+        LvInviteDo *d = &G.invite[G.invites++];
+        d->what = (uint8_t)what;
+        d->xuid = xuid;
+        d->session = session;
+    }
+    ReleaseSRWLockExclusive(&s_lock);
+}
+
+static void invites_run(void)
+{
+    LvInviteDo d;
+    int more = 1;
+    while (more) {
+        LOCKED(more = G.invites > 0; if (more) d = G.invite[0]);
+        if (!more || !say(LV_INVITE, &d, sizeof d)) return;
+        LOCKED(memmove(G.invite, G.invite + 1, --G.invites * sizeof d));
+    }
 }
 
 static void play(uint32_t p[3]) { p[0] = 1; p[1] = live_game.title; p[2] = 0; }
@@ -308,7 +335,7 @@ static void set_on(int on)
         LOCKED(memcpy(G.name, name, sizeof name); G.xuid = ll_xuid(); G.on = G.decided = 1);
     } else {
         for (i = 0; i < LV_WIRES; ++i) if (G.wire[i].s != INVALID_SOCKET) end(&G.wire[i], 0);
-        LOCKED(G.on = 0; G.friends = 0);
+        LOCKED(G.on = 0; G.friends = G.invites = 0);
     }
     if (G.changed && !s_stop) G.changed(0);
 }
@@ -359,6 +386,7 @@ static DWORD WINAPI wires_thread(LPVOID unused)
         }
         if (news && G.changed && !s_stop) G.changed(1);
         for (i = 0; i < LV_WIRES; ++i) if (G.wire[i].s != INVALID_SOCKET) wire_run(&G.wire[i]);
+        if (G.on) invites_run();
     }
     set_on(0);
     ll_close();

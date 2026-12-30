@@ -27,6 +27,10 @@ struct Field {
 bool tdf_read(const std::string& from, Field& to);     // false: not whole. to is a Struct
 
 // Builds one, in the order it is to be sent: by name.
+// The order of names in a map. A game keeps a map as it came and looks names up by halves, capitals like small letters: in another order it
+// does not find some of them, and takes them for not there.
+bool name_before(const std::string& a, const std::string& b);
+
 class Tdf {
  public:
   std::string b;
@@ -81,10 +85,15 @@ struct BlazeRoom {
   std::map<std::string, std::string> attrs;
   std::map<uint64_t, std::map<std::string, std::string>> members;
 };
+struct BlazeResult {                                  // who was in a match when it was played, and whose result has been counted
+  std::set<uint64_t> were, counted, left;             // left: before its end
+  bool ranked = false;                                // else nothing of it is counted
+};
 struct BlazeWorld {
   std::map<uint64_t, Blaze*> here;                    // signed in to the maker's server, by player
   std::map<int64_t, BlazeGame> games;
   std::map<int64_t, BlazeRoom> rooms;
+  std::map<int64_t, BlazeResult> results;             // by the number of its report; stay for a while after the match
   int64_t last = 0;                                   // number given out
   bool set_up = false;                                // the rooms of ea.txt are there
   bool together(uint64_t a, uint64_t b) const;        // in the same match
@@ -97,6 +106,8 @@ class BlazeHost {
   virtual ~BlazeHost() = default;
   virtual Kept& kept(uint64_t xuid) = 0;
   virtual void changed(uint64_t xuid) = 0;
+  virtual Kept* kept_of(uint64_t xuid) = 0;                   // another player's; none: there is no such player
+  virtual void everybody(const std::function<void(uint64_t xuid, const std::string& name, const Kept& his)>& each) = 0;   // who has played it here
   virtual const std::map<std::string, Kept>& config() = 0;    // the game's settings, by section (games/<game>/ea.txt)
   virtual void note(const std::string& text) = 0;             // for the log, only with --verbose
   virtual void tell(const std::string& text) = 0;             // for the log
@@ -131,6 +142,9 @@ class Blaze {
   void options(const Ask& a);
   void unknown(const Ask& a);
   void leave();                                       // the maker's server, and everything there
+  // blaze_stats.cpp:
+  void stats(const Ask& a);
+  void reports(const Ask& a);
   // blaze_games.cpp:
   void games(const Ask& a);
   void rooms(const Ask& a);
@@ -146,6 +160,8 @@ class Blaze {
   Tdf about(const BlazeGame& g) const;
   void drop_out(BlazeGame& g, uint64_t xuid, int64_t why, int64_t more);
   void end_game(int64_t id, int64_t why);
+  void played(const BlazeGame& g);
+  void left_match(int64_t number, uint64_t xuid);
   void to_all(const BlazeGame& g, uint16_t command, const Tdf& t);
   void leave_room(int64_t id);
   void to_room(const BlazeRoom& r, uint16_t command, const Tdf& t);

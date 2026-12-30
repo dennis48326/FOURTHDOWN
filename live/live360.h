@@ -11,7 +11,8 @@
 extern "C" {
 #endif
 
-typedef struct { uint64_t xuid; char name[16]; uint32_t state; } L3Friend;      /* state: LV_IS_ONLINE ... (live_proto.h), as on the console */
+typedef struct { uint64_t xuid; char name[16]; uint32_t state; uint64_t session; } L3Friend;
+                                                /* state: LV_IS_ONLINE ... (live_proto.h), as on the console. session: what he invites to */
 
 /* Signs in as live_game with this PC's key, and again when the connection is lost. changed: called when the sign-in (0) or a friend (1)
  * changes, in the thread of this. server: "address[:port]", LV_PORT_360 if there is none in it. */
@@ -23,6 +24,7 @@ int l3_on(void);
 uint64_t l3_xuid(void);
 void l3_name(char *name, int room);
 int l3_friends(L3Friend *to, int room);         /* how many */
+void l3_invite(int what, uint64_t xuid, uint64_t session);      /* LV_I_SEND ...: a friend, to a session of the console */
 uint16_t l3_port(const char *host, uint16_t port);      /* a TCP port of this PC that stands for this one. 0 = no */
 /* The others in a match. The game's UDP sockets are real ones of this PC; every port of another player is one here too (127.0.0.1), and what is
  * sent there goes to him through the server, which only lets it through within a match. */

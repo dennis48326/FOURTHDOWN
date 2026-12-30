@@ -66,4 +66,5 @@ as the others do; `l3_server` adds the 360 port to the address.
 - Sign in before the game starts, and keep who the player is until it ends. A console that signs out in the middle looks to a game like another player.
 - EA's games talk to EA's server over TLS, unless they are told not to. Tiger Woods 14 has a switch for that.
 - Packets to another player's console go to somebody in the same match by a UDP port here that stands for his (`l3_peer_port`, `l3_peer_at`, `l3_bound`), as `LV_PEER`: through the server, without a number (they may get lost).
+- Invitations: `L3Friend.session` is the session a friend invites to, `l3_invite` sends, takes back and answers. The SDK's side asks the player and tells the game.
 - To begin with another game: a `game.txt` with `console 360`, then the server's `--verbose` log.

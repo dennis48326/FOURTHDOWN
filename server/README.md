@@ -53,7 +53,7 @@ A game says at the sign-in which one it is, by the number the Xbox gave it (the 
 not know are refused. It knows:
 
 - those in `server/games` here: a folder with a `game.txt` for each, built into the program. For now ESPN NFL 2K5 (`nfl2k5`),
-  ESPN NHL 2K5 (`nhl2k5`; no matches there yet) and, for the Xbox 360, Tiger Woods PGA TOUR 14 (`tw14`).
+  ESPN NHL 2K5 (`nhl2k5`; no matches there yet), ESPN NBA 2K5 (`nba2k5`) and, for the Xbox 360, Tiger Woods PGA TOUR 14 (`tw14`).
 - those in `games` in the data folder, in the same form: `server_data/games/<any name>/game.txt`. That needs no new server, only a
   restart. One with the number of a built-in game takes its place.
 
@@ -81,13 +81,21 @@ to be forwarded in the router too** (or opened in the firewall), like 32100. A g
 program has the port, the server says so when it starts and goes on without these games.
 
 Many of these games used Xbox Live only to know who the player is, and had the rest at their maker's own server. For EA's games `blaze.cpp`
-answers in its place ("Blaze" is what EA's server was called): the sign-in, the player's settings, which it keeps here, rooms with chat, matches and the search for one (`blaze_games.cpp`), and empty lists for the
-rest. What it does not know it says, and the game shows that it is not available. The game's words with it go through the player's
+answers in its place ("Blaze" is what EA's server was called): the sign-in, the player's settings, which it keeps here, rooms with chat, matches and the search for one (`blaze_games.cpp`), statistics
+and leaderboards from the matches' results (`blaze_stats.cpp`), and empty lists for the rest. What it does not know it says, and the game shows that it is not available. The game's words with it go through the player's
 connection to this server; no other port is needed. What EA's server told a game when it started is in `ea.txt` next to its `game.txt`; the
 rooms (`[rooms <view>]`) and what a match is when two who search do not care (`[any]`) are there too.
 
+Statistics and leaderboards are in `ea.txt` as well: which report of the game counts (`[report <name>]`), what is kept of it (`[stat <name>]`), the pages it
+is shown on (`[group <name>]`) and the leaderboards (`[boards]`, `[folder <name>]`, `[board <name>]`). The head of `blaze_stats.cpp` says what can be in each;
+Tiger Woods is the example. A change needs a restart, and counts for matches from then on.
+
+- Only ranked matches count, each once for a player, from what his own game reports. Who won comes from comparing the scores of all who stayed.
+- Who leaves a ranked match before its end has lost it, and it counts as not finished. If the player who opened the match is gone from one moment to the next, his guest has no loss.
+- An invitation goes to a friend who is in the same game; accepted, it brings him into the match of the one who invites, whether it is private or not.
+
 The packets of such a match go through this server, unlike those of the first Xbox's games; at most 300 KB a second from each player.
-They are passed on only between players of the same match. Results are not kept yet.
+They are passed on only between players of the same match.
 
 With `--verbose` the log has every question of a game to its maker's server: that is where to begin for one more game, or for more of this one.
 

@@ -120,3 +120,109 @@ strikeMeter = 1
 zoomToAim = 1
 shotShaping = 1
 virgingame = 0
+
+# Results of online matches: statistics and leaderboards (../../blaze_stats.cpp)
+[report tigerStrokePlay]
+players = GAME.GAME.PLYR
+score = SCOR
+own = PRVT.PRVT
+quit = QUIT
+
+[stat ROUNDS]
+label = Rounds Played
+of = count
+[stat WINS]
+label = Wins
+of = won
+[stat LOSSES]
+label = Losses
+of = lost
+[stat TIES]
+label = Ties
+of = tied
+[stat WINPCT]
+label = Win %
+of = share WINS ROUNDS
+[stat QUITS]
+label = Rounds Not Finished
+of = quit
+[stat HOLES]
+label = Holes Played
+of = sum HOLS
+[stat STROKES]
+label = Strokes
+of = sum STRK
+[stat PERHOLE]
+label = Strokes per Hole
+of = mean STROKES HOLES
+[stat BEST18]
+label = Best 18 Holes
+of = min STRK
+when = HOLS 18
+[stat BEST9]
+label = Best 9 Holes
+of = min STRK
+when = HOLS 9
+[stat ACES]
+label = Holes in One
+of = sum ACES
+[stat EAGLES]
+label = Eagles
+of = sum EAGS
+[stat BIRDIES]
+label = Birdies
+of = sum BIRD
+[stat PARS]
+label = Pars
+of = sum PARS
+[stat BOGEYS]
+label = Bogeys
+of = sum BOGY
+[stat DRIVE]
+label = Longest Drive (yds)
+of = max LDRV
+[stat PUTT]
+label = Longest Putt (ft)
+of = max LPUT
+
+[group playerstats]
+label = Online Statistics
+stats = ROUNDS WINS LOSSES TIES WINPCT QUITS BEST18 BEST9 PERHOLE ACES EAGLES BIRDIES PARS BOGEYS DRIVE PUTT
+
+[boards]
+names = MATCHES SCORES SHOTS
+[folder MATCHES]
+label = Matches
+names = LB_WINS LB_WINPCT
+[folder SCORES]
+label = Scores
+names = LB_BEST18 LB_BEST9
+[folder SHOTS]
+label = Shots
+names = LB_BIRDIES LB_DRIVE
+
+[board LB_WINS]
+label = Most Wins
+by = WINS
+stats = WINS LOSSES TIES ROUNDS
+[board LB_WINPCT]
+label = Win Percentage
+by = WINPCT
+least = ROUNDS 5
+stats = WINPCT WINS ROUNDS
+[board LB_BEST18]
+label = Best 18 Holes
+by = -BEST18
+stats = BEST18 ROUNDS
+[board LB_BEST9]
+label = Best 9 Holes
+by = -BEST9
+stats = BEST9 ROUNDS
+[board LB_BIRDIES]
+label = Most Birdies
+by = BIRDIES
+stats = BIRDIES EAGLES ACES ROUNDS
+[board LB_DRIVE]
+label = Longest Drive
+by = DRIVE
+stats = DRIVE ROUNDS
