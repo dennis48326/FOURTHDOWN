@@ -10,4 +10,11 @@ set(LIVE_SOURCES
     ${LIVE_DIR}/live_link.c     # the connection to the server
     ${LIVE_DIR}/live_discord.c  # the launcher's Discord sign-in
     ${LIVE_DIR}/net_link.c)     # the connection between two copies of the game
+# A port of an Xbox 360 game takes these instead
+set(LIVE360_SOURCES
+    ${LIVE_DIR}/live_game.c
+    ${LIVE_DIR}/live_proto.c
+    ${LIVE_DIR}/live_link.c
+    ${LIVE_DIR}/live_discord.c
+    ${LIVE_DIR}/live360.c)    # the sign-in, friends, and the way to the servers of the game's maker
 set(LIVE_LIBRARIES ws2_32 iphlpapi winhttp)

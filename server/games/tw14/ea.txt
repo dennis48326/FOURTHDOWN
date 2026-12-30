@@ -1,0 +1,122 @@
+# Tiger Woods PGA TOUR 14: what EA's server told the game (../../blaze.hpp).
+
+# The ticker at the bottom of the screen: what is in it
+[options O_SG_TCKR]
+O_TKfriend = 0
+O_TKsport = 0
+O_TKfilter = 0
+O_TF_CLUBS = 0
+O_TF_TWITTER = 0
+O_TF_GAMES = 0
+O_TF_MLB = 0
+O_TF_NHL = 0
+O_TF_GOLF = 0
+O_TF_NFL = 0
+O_TF_NCAAFBAL = 0
+O_TF_AFL = 0
+O_TF_NBA = 0
+O_TF_NCAABBAL = 0
+O_TF_NASCAR = 0
+O_TF_BUSCH = 0
+O_TF_TRUCK = 0
+O_TF_IRL = 0
+O_TF_F1 = 0
+O_TF_NHRA = 0
+O_TF_F_EN_FAC = 0
+O_TF_F_EN_LOW = 0
+O_TF_F_ENGLAN = 0
+O_TF_F_SCOTLA = 0
+O_TF_F_ITALY = 0
+O_TF_F_SPAIN = 0
+O_TF_F_MLS = 0
+O_TF_F_GERMAN = 0
+O_TF_F_MEXICO = 0
+O_TF_F_HOLLAN = 0
+O_TF_F_FRANCE = 0
+O_TF_UEFA_CUP = 0
+O_TF_UEFA_CHA = 0
+O_TF_F_FRIEND = 0
+O_TF_F_CONFED = 0
+O_TF_F_WORLDC = 0
+O_TF_F_CONMEB = 0
+O_TF_F_CONCAC = 0
+O_TF_F_EN_WOR = 0
+O_TF_F_SAMERI = 0
+O_TF_F_SC_LOW = 0
+O_TF_F_AUSTRA = 0
+O_TF_N_GOLF = 0
+O_TF_N_MLB = 0
+O_TF_N_NBA = 0
+O_TF_N_NBBALL = 0
+O_TF_N_NFBALL = 0
+O_TF_N_NFL = 0
+O_TF_N_NHL = 0
+O_TF_N_AUTO = 0
+O_TF_N_FIFA = 0
+O_TF_N_GEN = 0
+
+[options O_SG_USER]
+O_SPAMEA = 0
+O_SPAMPART = 0
+O_FWD_EMAIL = ""
+
+[views O_SG_USER]
+UACCT = O_SPAMEA O_SPAMPART O_FWD_EMAIL
+UGEN = O_FWD_EMAIL
+ULCKR =
+
+# Quick messages of the lobby's chat (X)
+[options O_SG_QMSG]
+O_QMSG0 = "Hello!"
+O_QMSG1 = "Anyone up for a round?"
+O_QMSG2 = "Good luck!"
+O_QMSG3 = "Nice shot!"
+O_QMSG4 = "Good game!"
+O_QMSG5 = "One more?"
+O_QMSG6 = "Be right back"
+O_QMSG7 = "Thanks for playing"
+O_QMSG8 = "See you later!"
+
+[options O_SG_SYSS]
+O_OP_DND = 0
+
+# The lobby: rooms to meet in. They are always there; players can open more
+[rooms Public Rooms]
+Lobby = Clubhouse, Practice Green, The 19th Hole
+
+# Searches with this version are for the voice chat next to a match: nobody is found for them (../../blaze_games.cpp)
+[matches]
+alone = match_club_protocol
+
+# A match for two who both search and do not care: what the game's own Create Session starts with
+[any]
+OSDK_gameMode = 11
+OSDK_DDPToFullVersion = 0
+OSDK_sponsoredEventId = 0
+OSDK_roomId = 0
+OSDK_categoryId = 0
+maxPlayers = 4
+minPlayers = -1
+shotClock = 60
+boostPinsToggle = 1
+course = 2
+matchLength = 1
+tee = 3
+pin = 0
+courseCondition = 1
+rough = 1
+weather = 0
+wind = 0
+windGusts = 1
+windDisplay = 0
+timeOfDay = 0
+difficulty = 1
+swingDifficulty = 1
+swingMeter = 1
+spin = 1
+puttPreview = 1
+greenGrid = 0
+strikeMeter = 1
+zoomToAim = 1
+shotShaping = 1
+virgingame = 0

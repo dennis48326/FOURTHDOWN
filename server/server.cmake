@@ -7,9 +7,16 @@ foreach(one IN LISTS FD_GAMES)
     get_filename_component(folder ${one} DIRECTORY)
     get_filename_component(folder ${folder} NAME)
     file(READ ${one} text)
-    string(APPEND FD_BUILT_IN "{\"${folder}\", R\"game(${text})game\"},\n")
+    # what the server of the game's maker told it, for games that had one of their own (blaze.hpp)
+    set(ea "")
+    get_filename_component(path ${one} DIRECTORY)
+    if(EXISTS ${path}/ea.txt)
+        set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${path}/ea.txt)
+        file(READ ${path}/ea.txt ea)
+    endif()
+    string(APPEND FD_BUILT_IN "{\"${folder}\", R\"game(${text})game\", R\"game(${ea})game\"},\n")
 endforeach()
-string(APPEND FD_BUILT_IN "{nullptr, nullptr}};\n")
+string(APPEND FD_BUILT_IN "{nullptr, nullptr, nullptr}};\n")
 file(GENERATE OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/fourthdown_games.cpp CONTENT "${FD_BUILT_IN}")
 
 add_executable(fourthdown-server
@@ -17,6 +24,8 @@ add_executable(fourthdown-server
     ${CMAKE_CURRENT_LIST_DIR}/games.cpp
     ${CMAKE_CURRENT_BINARY_DIR}/fourthdown_games.cpp
     ${CMAKE_CURRENT_LIST_DIR}/discord.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/blaze.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/blaze_games.cpp
     ${CMAKE_CURRENT_LIST_DIR}/../live/live_proto.c)
 target_include_directories(fourthdown-server PRIVATE ${CMAKE_CURRENT_LIST_DIR} ${CMAKE_CURRENT_LIST_DIR}/../live)
 target_compile_features(fourthdown-server PRIVATE cxx_std_17 c_std_99)

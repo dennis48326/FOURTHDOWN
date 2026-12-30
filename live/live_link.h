@@ -29,6 +29,7 @@ int ll_ping(void);                                      /* ms, -1 = not known ye
 void ll_server(char *name, int room);                   /* what it calls itself */
 int ll_place(LvPlace *at);                              /* its address */
 int ll_send(int kind, const void *body, int bytes);
+int ll_send_loose(int kind, const void *body, int bytes);        /* without a number: LV_PEER */
 int ll_recv(int *kind, void *body, int room);           /* bytes, -1 = nothing */
 
 #ifdef __cplusplus

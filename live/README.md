@@ -11,6 +11,7 @@ are the library's, and what only that game does. The server's side of the same s
 | `live_proto.h/.c` | what game and server say to each other. The server compiles it too |
 | `live_link.h/.c` | the connection to the server, a thread of its own |
 | `live_discord.h/.c` | signing in with Discord, for the launcher |
+| `live360.h/.c` | for games of the Xbox 360, instead of `live_xbox.inc` and `net_link` (below) |
 | `net_link.h/.c` | the connection between two copies of a game: finds the other one, carries the game's packets, compares checksums |
 | `live.cmake` | the files and libraries for a port's CMakeLists.txt |
 | `find_functions.py` | a new module's first table, by comparing two games |
@@ -53,3 +54,16 @@ writes the table's lines with the new game's addresses. It works when both have 
 Then `live.cmake` in the port's CMakeLists.txt (how: at its top), a folder for the game in `../server/games`, and the module.
 A game whose agreement before a match has another size sets `NL_AGREEMENT` for the whole program. `net_link.c` is only useful for matches
 where both sides run the same game from the same pads; signing in, friends and leaderboards do not need that.
+
+## A game of the Xbox 360
+
+There the library was in the console, so there are no functions of the game to replace: the port hands its stand-in for the console
+what `live360.h` has. That is who the player is, the friends, and a TCP port of this PC for each server of the game's maker, which our server answers
+(`../server/README.md`, "Xbox 360"). Example: `src/online.cpp` in the Tiger Woods PGA TOUR 14 port (a project of its own, not in this repository), with
+the SDK's side in `rex/xam/live.h`. A port takes `LIVE360_SOURCES` from `live.cmake`, has its `live_game`, and its launcher signs in with `live_discord.h`
+as the others do; `l3_server` adds the 360 port to the address.
+
+- Sign in before the game starts, and keep who the player is until it ends. A console that signs out in the middle looks to a game like another player.
+- EA's games talk to EA's server over TLS, unless they are told not to. Tiger Woods 14 has a switch for that.
+- Packets to another player's console go to somebody in the same match by a UDP port here that stands for his (`l3_peer_port`, `l3_peer_at`, `l3_bound`), as `LV_PEER`: through the server, without a number (they may get lost).
+- To begin with another game: a `game.txt` with `console 360`, then the server's `--verbose` log.

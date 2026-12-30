@@ -9,12 +9,13 @@ import base64, hashlib, hmac, http.server, json, os, random, shutil, socket, str
 
 MAGIC, MEET = 0x3156444C, 0x4D56444C
 HELLO, COOKIE, LOGIN, REFUSED, WELCOME, ACK, BYE, LINK, LINKED = range(1, 10)
-(SESSION, SESSION_END, SEARCH, PRESENCE, FRIEND, INVITE, TELL, MATCH, STATS_PUT, STATS_GET, BOARD_GET, RATE) = range(32, 44)
-(SESSION_IS, FOUND, FOUND_END, FRIEND_IS, TOLD, MATCH_KEY, STATS_ARE, KICK, NEWS, BOARD_IS) = range(64, 74)
+(SESSION, SESSION_END, SEARCH, PRESENCE, FRIEND, INVITE, TELL, MATCH, STATS_PUT, STATS_GET, BOARD_GET, RATE, WIRE, PEER) = range(32, 46)
+(SESSION_IS, FOUND, FOUND_END, FRIEND_IS, TOLD, MATCH_KEY, STATS_ARE, KICK, NEWS, BOARD_IS, WIRED, PEERED) = range(64, 76)
 OTHER_VERSION, NAME_TAKEN, BAD_NAME, NO_ACCOUNT, CLOSED, FULL, BANNED, ELSEWHERE, LOST, LATER, NEEDS_DISCORD, WAIT, NO_DISCORD, WRONG_ADDRESS, OTHER_GAME = range(3, 18)
 LV_OK = 0
 HEAD = struct.Struct('<IIIIIB')
-PORT = 32177
+PORT, PORT360 = 32177, 32277
+TW14 = 0x454109A9
 
 
 def mac(key, *parts):
@@ -136,6 +137,8 @@ class Player:
                 if seq == self.got + 1:
                     self.got = seq
                     self.inbox.append((kind, p[21:-8]))
+            elif kind == PEERED:
+                self.inbox.append((kind, p[21:-8]))
             elif kind == BYE:
                 self.inbox.append((BYE, b''))
         if owe:
@@ -252,7 +255,7 @@ def check(what, ok, more=''):
 
 
 def start(program, data, *options, port=PORT):
-    p = subprocess.Popen([program, '--bind', '127.0.0.1', '--port', str(port), '--data', data, *options], stdout=open(os.path.join(data, 'log.txt'), 'a'))
+    p = subprocess.Popen([program, '--bind', '127.0.0.1', '--port', str(port), '--port360', str(port + 100), '--data', data, *options], stdout=open(os.path.join(data, 'log.txt'), 'a'))
     time.sleep(0.4)
     return p
 
@@ -277,6 +280,8 @@ def main():
     games(program)
     hockey(program)
     limits(program)
+    xbox360(program)
+    matches(program)
     discord(program)
     shutil.rmtree(data, ignore_errors=True)
     print('%d failed' % failed if failed else 'everything passed')
@@ -774,6 +779,416 @@ def news(program):
         check('taken away again', read(ben) == b'' and ann.alive() and ben.alive())
     finally:
         stop(server)
+        shutil.rmtree(data, ignore_errors=True)
+
+
+def tdf(*fields):
+    """A message as EA's games send it: (name, number or text or list of fields)."""
+    def number(v):
+        c, v = v & 63, v >> 6
+        out = bytearray([c | (128 if v else 0)])
+        while v:
+            c, v = v & 127, v >> 7
+            out.append(c | (128 if v else 0))
+        return bytes(out)
+    out = b''
+    for name, v in fields:
+        t = 0
+        for c in name.ljust(4):
+            t = t << 6 | (ord(c) - 32) & 63
+        out += t.to_bytes(3, 'big')
+        if isinstance(v, int):
+            out += b'\0' + number(v)
+        elif isinstance(v, str):
+            out += b'\1' + number(len(v) + 1) + v.encode() + b'\0'
+        elif isinstance(v, dict):               # texts by name
+            out += b'\5\1\1' + number(len(v)) + b''.join(number(len(x) + 1) + x.encode() + b'\0' for kv in v.items() for x in kv)
+        elif isinstance(v, tuple):              # a list, all of one kind; or the kind and number of something ('of', part, kind)
+            if v and v[0] == 'of':
+                out += b'\x08' + number(v[1]) + number(v[2])
+            elif v and isinstance(v[0], int):
+                out += b'\4\0' + number(len(v)) + b''.join(map(number, v))
+            elif v and isinstance(v[0], str):
+                out += b'\4\1' + number(len(v)) + b''.join(number(len(x) + 1) + x.encode() + b'\0' for x in v)
+            else:
+                out += b'\4\3' + number(len(v)) + b''.join(tdf(*x) + b'\0' for x in v)
+        else:
+            out += b'\3' + tdf(*v) + b'\0'
+    return out
+
+
+def xbox360(program):
+    """The port for games of the Xbox 360, and what one of them asks its maker's server."""
+    data = tempfile.mkdtemp(prefix='fourthdown-test-')
+    server = start(program, data)
+    asked = 0
+
+    def ask(p, wire, part, command, body=b'', pieces=1):
+        """The answers to one question: [(part, command, error, kind, number, body)], the news that come with it too."""
+        nonlocal asked
+        asked += 1
+        frame = struct.pack('>HHHHI', len(body), part, command, 0, asked) + body
+        n = -(-len(frame) // pieces)
+        for i in range(0, len(frame), n):
+            p.say(WIRE, bytes([wire, 0]) + frame[i:i + n])
+        got, out = b'', []
+        end = time.time() + 3
+        while time.time() < end:
+            b = p.wait(WIRED, 0.3)
+            if b is None:
+                if out:
+                    break
+                continue
+            assert b[0] == wire
+            if b[1] == 2:
+                return out + ['closed']
+            got += b[2:]
+            while len(got) >= 12 and len(got) >= 12 + struct.unpack_from('>H', got)[0]:
+                n, pt, c, e, k = struct.unpack_from('>HHHHI', got)
+                out.append((pt, c, e, k >> 28, k & 0xFFFFF, got[12:12 + n]))
+                got = got[12 + n:]
+        return out
+
+    try:
+        bob = Player('Bob', port=PORT360, title=TW14)
+        check('a game of the Xbox 360 signs in at its own port', bob.login(), bob.why)
+        wrong = Player('Bob', secret=bob.secret, title=TW14)
+        check('not at the other one', not wrong.login() and wrong.why == OTHER_GAME, wrong.why)
+        wrong = Player('Eve', port=PORT360)
+        check('and the others not at this one', not wrong.login() and wrong.why == OTHER_GAME, wrong.why)
+        eve = Player('Eve')
+        eve.login()
+        bob.say(FRIEND, struct.pack('<BQ', 0, eve.xuid))
+        eve.friends()
+        eve.say(FRIEND, struct.pack('<BQ', 2, bob.xuid))
+        time.sleep(0.2)
+        check('friends across the two ports', eve.friends().get('Bob', (1, 0))[1] & 1 and bob.friends().get('Eve', (1, 0))[1] & 1)
+
+        bob.say(WIRE, bytes([3, 1]) + b'gosredirector.ea.com:42124')
+        r = ask(bob, 3, 5, 1, tdf(('NAME', 'tigerwoods-2014-xbl2-ce')))
+        check('where is the server of the game', len(r) == 1 and r[0][:4] == (5, 1, 0, 1) and r[0][4] == asked and b'blaze' in r[0][5], r)
+        bob.say(WIRE, bytes([3, 2]))
+        bob.say(WIRE, bytes([4, 1]) + b'blaze.ea.com:10041')
+        r = ask(bob, 4, 9, 7, tdf(('CDAT', [('SVCN', 'tigerwoods-2014-xbl2-ce')])), pieces=9)
+        check('its first question, in pieces', len(r) == 1 and r[0][:4] == (9, 7, 0, 1) and b'pingPeriod' in r[0][5], r)
+        r = ask(bob, 4, 1, 170, tdf(('GTAG', 'Somebody'), ('XUID', 5)))
+        check('it signs in there as who he is here', len(r) == 4 and r[0][3] == 1 and b'Bob\0' in r[0][5] and b'Somebody' not in r[0][5] and [x[1] for x in r[1:]] == [2, 8, 1], r)
+        r = ask(bob, 4, 2249, 1)
+        check('a long answer comes whole', len(r) == 1 and b'O_TKfilter' in r[0][5], r)
+        r = ask(bob, 4, 999, 1)
+        check('what it does not know it says', len(r) == 1 and r[0][2:4] == (0x4003, 3), r)
+        ask(bob, 4, 9, 11, tdf(('DATA', 'x' * 3000), ('KEY', 'Cache')), pieces=4)
+        ask(bob, 4, 9, 11, tdf(('DATA', ''), ('KEY', 'Empty')))
+        r = ask(bob, 4, 9, 10, tdf(('KEY', 'Cache')))
+        check('it keeps something', len(r) == 1 and b'x' * 3000 in r[0][5], r)
+        r = ask(bob, 4, 9, 11, b'\xff\xff\xff\x03' * 200)
+        check('rubbish is an error, and the connection goes on', len(r) == 1 and r[0][2:4] == (1, 3) and len(ask(bob, 4, 9, 2)) == 1, r)
+        for i in range(40):
+            bob.say(WIRE, bytes([i, 1]) + b'x:1')
+        eve.say(WIRE, bytes([1, 1]) + b'x:1')
+        eve.say(WIRE, bytes([1, 0]) + bytes(12))
+        junk = random.Random(7)
+        for i in range(60):
+            bob.say(WIRE, bytes([i % 10, 0]) + struct.pack('>HHHHI', 200, junk.choice([1, 5, 7, 9, 15, 2249, 30722]), junk.randrange(200), 0, i) + junk.randbytes(200))
+        time.sleep(0.5)
+        check('rubbish of all kinds', server.poll() is None and bob.alive() and eve.alive())
+        time.sleep(5.5)
+        stop(server)
+        server = start(program, data)
+        check('after a restart', bob.login(), bob.why)
+        bob = Player('Bob', secret=bob.secret, port=PORT360, title=TW14)
+        bob.login()
+        bob.say(WIRE, bytes([1, 1]) + b'blaze.ea.com:10041')
+        r = ask(bob, 1, 9, 10, tdf(('KEY', 'Cache')))
+        check('what it keeps is still there', len(r) == 1 and b'x' * 3000 in r[0][5], r)
+    finally:
+        if server.poll() is None:
+            stop(server)
+        shutil.rmtree(data, ignore_errors=True)
+
+
+def untdf(b):
+    """Such a message as a dict: numbers, texts, lists and dicts."""
+    at = 0
+
+    def byte():
+        nonlocal at
+        at += 1
+        return b[at - 1]
+
+    def number():
+        c = byte()
+        v, minus, up = c & 63, c & 64, 6
+        while c & 128:
+            c = byte()
+            v |= (c & 127) << up
+            up += 7
+        return -v if minus else v
+
+    def text():
+        nonlocal at
+        n = number()
+        at += n
+        return b[at - n:at - 1].decode()
+
+    def value(kind):
+        nonlocal at
+        if kind == 0:
+            return number()
+        if kind == 1:
+            return text()
+        if kind == 2:
+            n = number()
+            at += n
+            return b[at - n:at]
+        if kind == 3:
+            return fields()
+        if kind == 4:
+            k = byte()
+            return [value(k) for _ in range(number())]
+        if kind == 5:
+            k, v = byte(), byte()
+            return {value(k): value(v) for _ in range(number())}
+        if kind == 6:
+            which = byte()
+            return (which, None if which == 127 else field()[1])
+        if kind == 7:
+            if not byte():
+                return None
+            r = (number(), field()[1])
+            assert byte() == 0
+            return r
+        if kind == 8:
+            return (number(), number())
+        if kind == 9:
+            return (number(), number(), number())
+        raise ValueError('kind %d at %d' % (kind, at))
+
+    def field():
+        nonlocal at
+        t = int.from_bytes(b[at:at + 3], 'big')
+        at += 3
+        return ''.join(chr((t >> k & 63) + 32) for k in (18, 12, 6, 0)).strip(), value(byte())
+
+    def fields():
+        nonlocal at
+        out = {}
+        while at < len(b) and b[at]:
+            k, v = field()
+            out[k] = v
+        at += 1
+        return out
+    return fields()
+
+
+class Game:
+    """A copy of Tiger Woods with its connection to EA's server."""
+    def __init__(self, name):
+        self.p = Player(name, port=PORT360, title=TW14)
+        assert self.p.login(), self.p.why
+        self.id, self.got, self.news, self.answers, self.asked = self.p.xuid, b'', [], {}, 0
+        self.p.say(WIRE, bytes([1, 1]) + b'blaze.ea.com:10041')
+        self.ask(1, 170, ('GTAG', name), ('XUID', 5))
+
+    def read(self, seconds):
+        b = self.p.wait(WIRED, seconds)
+        if b is None:
+            return False
+        assert b[1] == 0, 'the server ended the connection'
+        self.got += b[2:]
+        while len(self.got) >= 12 and len(self.got) >= 12 + struct.unpack_from('>H', self.got)[0]:
+            n, part, command, error, k = struct.unpack_from('>HHHHI', self.got)
+            body = untdf(self.got[12:12 + n])
+            if k >> 28 == 2:
+                self.news.append(((part, command), body))
+            else:
+                self.answers[k & 0xFFFFF] = (error, body)
+            self.got = self.got[12 + n:]
+        return True
+
+    def ask(self, part, command, *fields):
+        """(error, answer)"""
+        self.asked += 1
+        body = tdf(*fields)
+        frame = struct.pack('>HHHHI', len(body), part, command, 0, self.asked) + body
+        for i in range(0, len(frame), 900):
+            self.p.say(WIRE, bytes([1, 0]) + frame[i:i + 900])
+        end = time.time() + 3
+        while self.asked not in self.answers and time.time() < end:
+            self.read(0.2)
+        return self.answers.pop(self.asked, (None, None))
+
+    def told(self, part, command, seconds=2.0, want=lambda b: True):
+        """The next news of this kind; those before it are gone."""
+        end = time.time() + seconds
+        while True:
+            while self.news:
+                k, b = self.news.pop(0)
+                if k == (part, command) and want(b):
+                    return b
+            if time.time() > end:
+                return None
+            self.read(0.05)
+
+    def look(self, version='v1', seconds=20, **want):
+        rules = tuple([('NAME', k), ('THLD', 'OSDK_matchExact'), ('VALU', v if isinstance(v, tuple) else (v,))] for k, v in sorted(want.items()))
+        self.news.clear()
+        return self.ask(4, 13, ('CRIT', [('RLST', rules), ('SIZE', [('PCAP', 4)])]), ('DUR', seconds * 1000), ('GSET', 3), ('GVER', version))[1]['MSID']
+
+    def reach(self, game, *others):
+        for o in others:
+            self.ask(4, 29, ('GID', game), ('TARG', ([('PID', o.id), ('STAT', 2)],)))
+
+
+def matches(program):
+    """Rooms, chat, matches and the search for one, and the packets between those who play."""
+    data = tempfile.mkdtemp(prefix='fourthdown-test-')
+    server = start(program, data)
+    any_ = dict(OSDK_gameMode='abstain', course='abstain')
+
+    def packet(a, b, what, seconds=0.5):
+        a.p.send(PEER, 0, struct.pack('<QHH', b.id, 1000, 3074) + what)
+        r = b.p.wait(PEERED, seconds)
+        return r and (struct.unpack_from('<QHH', r), r[12:])
+
+    try:
+        ann, ben, cat = Game('Ann'), Game('Ben'), Game('Cat')
+
+        # rooms and what is said there
+        ann.ask(21, 11, ('VWID', 1))
+        ann.told(21, 21)
+        rooms = [ann.told(21, 31) for _ in range(3)]
+        check('EA: the rooms that are always there', [r and r['NAME'] for r in rooms] == ['Clubhouse', 'Practice Green', 'The 19th Hole'], rooms)
+        room = rooms[0]['RMID']
+        e, r = ann.ask(21, 20, ('RMID', room))
+        check('EA: into a room', e == 0 and r['RDAT']['NAME'] == 'Clubhouse' and r['MDAT']['BZID'] == ann.id, r)
+        ann.news.clear()
+        ben.ask(21, 20, ('RMID', room))
+        r = ann.told(21, 50)
+        check('EA: who is there is told who comes', r and r['BZID'] == ben.id, r)
+        r = ann.told(21, 40)
+        check('EA: and the menus how many there are', r and r['POPM'] == {room: 2}, r)
+        say = lambda who, text, to, kind: who.ask(15, 1, ('ATTR', {'text': text}), ('TIDS', (to,)), ('TTYP', ('of', kind, 1)))
+        cat.news.clear()
+        e, r = say(ben, 'hello', room, 21)
+        r = ann.told(15, 1)
+        check('EA: what is said in a room', e == 0 and r and r['NAME'] == 'Ben' and r['PYLD']['ATTR'] == {'text': 'hello'} and r['SRCE'][2] == ben.id, r)
+        check('EA: only there', cat.told(15, 1, 0.3) is None)
+        say(cat, 'from outside', room, 21)
+        check('EA: and only by those there', ann.told(15, 1, 0.3) is None)
+        say(cat, 'psst', ann.id, 0x7802)
+        r = ann.told(15, 1)
+        check('EA: to one player', r and r['PYLD']['ATTR'] == {'text': 'psst'}, r)
+        r = [say(cat, 'x', ann.id, 0x7802)[0] for _ in range(20)]
+        check('EA: not without end', r[0] == 0 and r[-1] != 0, r)
+        ann.news.clear()
+        ben.ask(21, 21, ('RMID', room))
+        r = ann.told(21, 51)
+        check('EA: and who goes', r and r['MBID'] == ben.id, r)
+
+        # a match that somebody opens
+        check('no packets without a match', packet(ann, ben, b'no') is None)
+        e, r = ann.ask(4, 1, ('ATTR', {'OSDK_gameMode': '11', 'course': '2'}), ('GSET', 3), ('GVER', 'v1'), ('PCAP', (2, 0)))
+        game = r and r.get('GID')
+        r = ann.told(4, 20)
+        check('EA: a match is opened', e == 0 and r and r['GAME']['GID'] == game and r['GAME']['ATTR']['course'] == '2' and [p['PID'] for p in r['PROS']] == [ann.id], r)
+        find = lambda who: who.ask(4, 100, ('GLID', [('RLST', ())]), ('GVER', 'v1'))[1]['NGD']
+        check('EA: nobody finds it before the Xbox part is there', find(ben) == 0)
+        check('EA: only its host changes it', ben.ask(4, 3, ('GID', game), ('GSTA', 131))[0] != 0)
+        ann.ask(4, 15, ('GID', game), ('XSES', 'x'))
+        ann.ask(4, 3, ('GID', game), ('GSTA', 130))
+        ben.news.clear()
+        n = find(ben)
+        r = ben.told(4, 201)
+        check('EA: then they do', n == 1 and r and r['UPDT'][0]['GAM']['GID'] == game and r['UPDT'][0]['GAM']['HOST'] == ann.id, (n, r))
+        ann.news.clear()
+        e, r = ben.ask(4, 9, ('GID', game))
+        r = ben.told(4, 20)
+        check('EA: one joins', e == 0 and r and [p['PID'] for p in r['PROS']] == [ann.id, ben.id], r)
+        r = ann.told(4, 21)
+        check('EA: the host is told', r and r['PDAT']['PID'] == ben.id, r)
+        check('EA: it is full', cat.ask(4, 9, ('GID', game))[0] != 0)
+        ann.reach(game, ben)
+        check('EA: one side with a connection is not enough', ann.told(4, 30, 0.4) is None)
+        ben.reach(game, ann)
+        r = ann.told(4, 30)
+        check('EA: with both he is in', r and r['PID'] == ben.id and ben.told(4, 30), r)
+        r = packet(ann, ben, b'swing')
+        check('their packets go to each other', r == ((ann.id, 1000, 3074), b'swing'), r)
+        big = os.urandom(1388)
+        r = packet(ben, ann, big)
+        check('large ones too', r == ((ben.id, 1000, 3074), big))
+        check('but nobody else\'s', packet(cat, ann, b'no') is None and packet(ann, cat, b'no') is None)
+        ann.news.clear()
+        ben.ask(4, 11, ('GID', game), ('PID', ben.id), ('REAS', 6))
+        r = ann.told(4, 40)
+        check('EA: who leaves is out', r and (r['PID'], r['REAS']) == (ben.id, 6) and packet(ann, ben, b'no') is None, r)
+        ben.ask(4, 9, ('GID', game))
+        check('in again: they arrive again', packet(ann, ben, b'yes') is not None)
+        ben.news.clear()
+        ann.p.send(BYE, 0)
+        r = ben.told(4, 16, 4)
+        check('EA: without its host the match is over', r and r['GID'] == game, r)
+        ann = Game('Ann2')
+
+        # the search for one
+        mine = ben.look(**any_)
+        e, _ = ben.ask(4, 14, ('MSID', mine))
+        r = ben.told(4, 10)
+        check('EA: a search given up says so', e == 0 and r and (r['MSID'], r['RSLT']) == (mine, 4), r)
+        mine = ben.look(seconds=5, **any_)
+        t = time.time()
+        r = ben.told(4, 10, 8)
+        check('EA: nobody there: it ends by itself', r and (r['MSID'], r['RSLT']) == (mine, 3) and 4 < time.time() - t < 7, r)
+
+        def pair(a, b):
+            """The one of the two whose game opens the match, the other, and what the match is."""
+            end = time.time() + 1.5
+            while time.time() < end:
+                for x, y in ((a, b), (b, a)):
+                    r = x.told(4, 20, 0.05)
+                    if r:
+                        return x, y, r
+            return None, None, None
+        ben.look(OSDK_gameMode='abstain', course='4')
+        cat.look(OSDK_gameMode='abstain', course='7')
+        check('EA: two who want different courses are not put together', pair(ben, cat)[2] is None)
+        ben.ask(4, 14)
+        cat.ask(4, 14)
+        ben.look(OSDK_gameMode='abstain', course='4')
+        cat.look(version='v2', **any_)
+        check('EA: nor two versions of the game', pair(ben, cat)[2] is None)
+        cat.ask(4, 14)
+        cat.look(OSDK_gameMode='abstain', course='abstain', tee='abstain')
+        host, guest, r = pair(ben, cat)
+        check('EA: two who search get a match', r and r['REAS'][1]['RSLT'] == 0, r)
+        g = r['GAME']
+        check('EA: with what one wants, and for the rest what the game starts with', g['ATTR'].get('course') == '4' and g['ATTR'].get('OSDK_gameMode') == '11' and g['GTYP'] == 'gameType11', g['ATTR'])
+        check('EA: the other waits until it can be joined', guest.told(4, 20, 0.4) is None)
+        host.ask(4, 15, ('GID', g['GID']), ('XSES', 'x'))
+        host.ask(4, 3, ('GID', g['GID']), ('GSTA', 130))
+        r = guest.told(4, 20)
+        check('EA: then he is in', r and r['GAME']['GID'] == g['GID'] and r['REAS'][1]['RSLT'] == 2 and len(r['PROS']) == 2, r)
+        ann.look(version='match_club_protocol')
+        r = ann.told(4, 20)
+        check('EA: the voice chat beside a match is one of his own', r and len(r['PROS']) == 1, r)
+        ann.news.clear()
+        ann.ask(10, 1)
+        r = ann.told(10, 1, 4)
+        r = r and [x['TDF'][1] for x in r['TDFL']]
+        check('EA: how many there are', r and r[0]['LSN'] == 3 and r[0]['MMSN'] == 0 and r[1]['CPCM'] == {0: 3}, r)
+        ann.look(**dict(any_, course='30'))
+        r = ann.told(10, 1, 8, lambda b: b['TDFL'][0]['TDF'][1]['MMSN'] == 1)
+        check('EA: again when it changes', r is not None)
+        junk = random.Random(9)
+        for i in range(150):
+            ann.p.send(PEER, 0, junk.randbytes(junk.choice([0, 3, 11, 12, 13, 700])))
+        check('rubbish instead of packets', server.poll() is None and ann.p.alive() and ben.p.alive())
+        r = [host.ask(4, 1, ('PCAP', (4, 0)), ('GVER', 'v1'))[0] for _ in range(6)]
+        check('EA: not any number of matches', r[0] == 0 and r[-1] != 0, r)
+    finally:
+        if server.poll() is None:
+            stop(server)
         shutil.rmtree(data, ignore_errors=True)
 
 

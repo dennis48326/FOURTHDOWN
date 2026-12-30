@@ -1,7 +1,7 @@
 // The meeting point for online matches: what Xbox Live did for the games (README.md here). It knows the players' names, their
 // friends and records, keeps the list of open matches, passes challenges and invitations on, and brings two PCs together
 // for a match. The match itself runs between the two PCs; only when they cannot reach each other its packets go through here.
-// One UDP port, one thread, no game files. Windows and Linux. What is particular to a game is in games/ (games.hpp); names, friends
+// Two UDP ports, one for games of the first Xbox and one for those of the Xbox 360; one thread, no game files. Windows and Linux. What is particular to a game is in games/ (games.hpp); names, friends
 // and bans are the same for all of them, records, leaderboards, matches and news are apart.
 #include <algorithm>
 #include <chrono>
@@ -41,6 +41,7 @@ using Socket = SOCKET;
 #include <unistd.h>
 using Socket = int;
 #endif
+#include "blaze.hpp"
 #include "discord.hpp"
 #include "games.hpp"
 #include "live_proto.h"
@@ -61,7 +62,7 @@ constexpr u64 kMatchIdle = 60000;
 constexpr size_t kFriends = 100, kStats = 400, kSessionAttrs = 1000, kCallers = 50000;
 
 struct Options {
-  int port = LV_PORT;
+  int port = LV_PORT, port360 = LV_PORT_360;
   std::string bind, data = "server_data", name = "FOURTHDOWN";
   size_t players = 200, accounts = 20000;
   bool closed = false, verbose = false;
@@ -70,7 +71,8 @@ struct Options {
 } g_opt;
 
 volatile std::sig_atomic_t g_stop = 0;
-Socket g_socket;
+struct Door { Socket s; bool open = false; } g_doors[2];      // where they come in: games of the Xbox, of the Xbox 360
+struct Peer : sockaddr_in { u8 door = 0; };                    // somebody's address, and where he came in: answers go out there
 
 u64 now_ms() {
   using namespace std::chrono;
@@ -79,7 +81,7 @@ u64 now_ms() {
 }
 
 void log(const char* format, ...) {
-  char when[32], text[512];
+  char when[32], text[4096];
   const std::time_t t = std::time(nullptr);
   std::strftime(when, sizeof when, "%Y-%m-%d %H:%M:%S", std::localtime(&t));
   va_list v;
@@ -141,13 +143,14 @@ struct Account {
   long day = 0;                            // last here (days since 1970)
   std::set<u64> friends, asked, blocked;   // asked: requests of his that wait for an answer
   std::map<u32, Stats> stats;              // by game
+  std::map<u32, Kept> kept;                // by game: what it keeps at its maker's server (blaze.hpp)
 };
 
 std::map<u64, std::unique_ptr<Account>> g_accounts;
 std::map<std::string, Account*> g_names;   // in lower case
 std::map<u64, Account*> g_discord;         // by Discord's number
 std::map<Bytes, std::pair<Account*, Bytes>> g_keys;    // lv_who: whose key, and the key
-constexpr size_t kKeys = 5;
+constexpr size_t kKeys = 20;                // (each game on each PC has one)
 std::set<std::string> g_banned;
 u8 g_id[16];                               // this server's own number, for good
 u64 g_next = 1;
@@ -175,6 +178,8 @@ bool save() {
       for (u64 o : a->blocked) f << "blocked " << x << " " << o << "\n";
       for (const auto& [t, all] : a->stats)
         for (const auto& [k, s] : all) f << "stat " << x << " " << hex32(t) << " " << k.first << " " << k.second << " " << int(s.type) << " " << s.value << "\n";
+      for (const auto& [t, all] : a->kept)
+        for (const auto& [k, v] : all) f << "kept " << x << " " << hex32(t) << " " << hex(k.data(), k.size()) << " " << hex(v.data(), v.size()) << "\n";
     }
     f << "end\n";
     f.flush();
@@ -225,6 +230,13 @@ bool load() {
     } else if (what == "friend" || what == "asked" || what == "blocked") {
       s >> x >> o;
       if (Account* a = account(x)) (what == "friend" ? a->friends : what == "asked" ? a->asked : a->blocked).insert(o);
+    } else if (what == "kept") {
+      u32 title = 0;
+      std::string k, v;
+      s >> x >> std::hex >> title >> std::dec >> k >> v;           // (v can be nothing)
+      std::string key(k.size() / 2, 0), value(v.size() / 2, 0);
+      if (!title || k.empty() || !unhex(k, key.data(), key.size()) || !unhex(v, value.data(), value.size())) return false;
+      if (Account* a = account(x)) a->kept[title][key] = value;
     } else if (what == "stat") {
       u32 title = kFirstTitle, board; int id, type; u64 value;
       s >> x;
@@ -254,6 +266,7 @@ struct NewsFile {
 struct Played : Game {                     // a game, and what goes on in it
   NewsFile own;
   std::string news;                        // what its players are shown
+  BlazeWorld world;                        // its matches and rooms on its maker's server
   std::map<u32, std::vector<u64>> sorted;  // leaderboards; made again after a change
 };
 std::map<u32, Played> g_games;             // by title
@@ -272,12 +285,15 @@ bool load_games() {
   for (const BuiltInGame* b = kBuiltInGames; b->folder; ++b) {
     std::istringstream f(b->text);
     if (!add(f, b->folder, b->folder)) return false;
+    for (auto& [t, g] : g_games) if (g.folder == b->folder) g.ea = blaze_config(b->ea);
     fs::create_directories(file("games") / b->folder, e);          // (a place for its news)
   }
   for (const auto& d : fs::directory_iterator(file("games"), e)) {
     const fs::path p = d.path() / "game.txt";
     std::ifstream f(p, std::ios::binary);
     if (f && !add(f, d.path().filename().string(), p.string())) return false;
+    if (std::ifstream ea(d.path() / "ea.txt", std::ios::binary); ea)
+      for (auto& [t, g] : g_games) if (g.folder == d.path().filename().string()) g.ea = blaze_config({std::istreambuf_iterator<char>(ea), {}});
   }
   for (auto& [t, g] : g_games) g.own.path = file("games") / g.folder / "latestnews.txt";
   return true;
@@ -397,20 +413,40 @@ struct Session {
   std::map<u32, Bytes> attrs;
   u8 attr_count = 0;
 };
+struct Client;
+struct EaHost : BlazeHost {                // what a connection of his game to its maker's server needs of here
+  Client& c;
+  explicit EaHost(Client& of) : c(of) {}
+  Kept& kept(u64 xuid) override;
+  void changed(u64) override { g_dirty = true; }
+  const std::map<std::string, Kept>& config() override;
+  void note(const std::string& text) override;
+  void tell(const std::string& text) override;
+  BlazeWorld& world() override;
+  bool strangers(u64 other) override;
+};
 struct Client {
   LvPipe pipe;
   Account* a = nullptr;
   Played* game = nullptr;
-  sockaddr_in at{};
+  Peer at{};
   u32 id = 0, play[3] = {};
   u8 nonce[16] = {};
   LvPresence presence{};
   Session session;                         // id 0 = none
-  Bucket messages;
+  Bucket messages, packets, bytes;         // (the last two: to others in his match)
   bool paper = false;                      // the news are to be sent
   std::set<u64> news;                      // friends whose state he has not been told yet
   bool gone = false;
+  EaHost ea{*this};
+  std::map<u8, std::unique_ptr<Blaze>> wires;
 };
+Kept& EaHost::kept(u64) { return c.a->kept[c.game->title]; }
+const std::map<std::string, Kept>& EaHost::config() { return c.game->ea; }
+void EaHost::note(const std::string& text) { if (g_opt.verbose) log("%s: %s", c.a->name.c_str(), text.c_str()); }
+void EaHost::tell(const std::string& text) { log("%s: %s", c.a->name.c_str(), text.c_str()); }
+BlazeWorld& EaHost::world() { return c.game->world; }
+bool EaHost::strangers(u64 other) { const Account* o = account(other); return !o || c.a->blocked.count(other) || o->blocked.count(c.a->xuid); }
 struct Invite { u64 from, to, session; u32 state; const Played* game; };   // state: LV_INVITE_YES, LV_INVITE_NO, 0 = no answer yet
 
 std::map<u32, std::unique_ptr<Client>> g_clients;
@@ -421,7 +457,7 @@ struct Match {
   u8 key[16];
   u32 who[2];
   bool asked[2] = {true, false};
-  sockaddr_in at[2]{};
+  Peer at[2]{};
   LvPlace own[2][3]{};
   u8 owns[2] = {}, here[2] = {};
   Bucket packets[2], bytes[2];
@@ -433,15 +469,15 @@ struct Caller { Bucket hello, names, links; u64 at = 0; };
 std::map<u32, Caller> g_callers;           // by IP address
 u8 g_cookie_secret[32];
 
-u64 place(const sockaddr_in& a) { return u64(a.sin_addr.s_addr) << 16 | a.sin_port; }
+u64 place(const Peer& a) { return u64(a.door) << 48 | u64(a.sin_addr.s_addr) << 16 | a.sin_port; }
 std::string where(const sockaddr_in& a) {
   char t[INET_ADDRSTRLEN] = "";
   inet_ntop(AF_INET, &a.sin_addr, t, sizeof t);
   return g_opt.verbose ? std::string(" from ") + t : "";
 }
 
-void send_to(const sockaddr_in& to, const void* data, int n) {
-  sendto(g_socket, static_cast<const char*>(data), n, 0, reinterpret_cast<const sockaddr*>(&to), sizeof to);
+void send_to(const Peer& to, const void* data, int n) {
+  sendto(g_doors[to.door].s, static_cast<const char*>(data), n, 0, reinterpret_cast<const sockaddr*>(static_cast<const sockaddr_in*>(&to)), sizeof(sockaddr_in));
 }
 void out(void* to, const void* data, int n) { send_to(static_cast<Client*>(to)->at, data, n); }
 
@@ -524,7 +560,7 @@ void drop(Client& c, const char* why) {
 
 // ---- Signing in --------------------------------------------------------------------------------------------
 
-void cookie_for(const sockaddr_in& from, const u8 nonce[16], u64 slot, u8 out16[16]) {
+void cookie_for(const Peer& from, const u8 nonce[16], u64 slot, u8 out16[16]) {
   Writer w;
   u8 h[32];
   w << from.sin_addr.s_addr << from.sin_port << slot;
@@ -532,7 +568,7 @@ void cookie_for(const sockaddr_in& from, const u8 nonce[16], u64 slot, u8 out16[
   lv_hmac(g_cookie_secret, 32, w.b.data(), w.b.size(), h);
   std::memcpy(out16, h, 16);
 }
-void answer(const sockaddr_in& to, int kind, const void* body, int n) {
+void answer(const Peer& to, int kind, const void* body, int n) {
   u8 b[256];
   LvHead h{};
   h.magic = LV_MAGIC;
@@ -559,7 +595,7 @@ bool good_name(const std::string& n) {
   return std::all_of(n.begin(), n.end(), [](char c) { return c >= 32 && c < 127; });
 }
 
-void login(const sockaddr_in& from, u32 title, const LvLogin& l) {
+void login(const Peer& from, u32 title, const LvLogin& l) {
   const u64 now = now_ms(), slot = now / 30000;
   Caller& caller = g_callers[from.sin_addr.s_addr];
   LvRefused no{};
@@ -573,7 +609,7 @@ void login(const sockaddr_in& from, u32 title, const LvLogin& l) {
     if (!c->gone && !std::memcmp(c->nonce, l.nonce, 16) && place(c->at) == place(from)) { welcome(*c); return; }
   if (l.version != LV_VERSION) return refuse(LV_OTHER_VERSION);
   const auto game = g_games.find(title ? title : kFirstTitle);
-  if (game == g_games.end()) return refuse(LV_OTHER_GAME);
+  if (game == g_games.end() || game->second.x360 != (from.door == 1)) return refuse(LV_OTHER_GAME);
   std::string name(l.name, strnlen(l.name, 15));
   Bytes linked;
   if (g_opt.discord) {                     // his key says who he is; the name is Discord's
@@ -639,7 +675,7 @@ void login(const sockaddr_in& from, u32 title, const LvLogin& l) {
 // ---- With Discord --------------------------------------------------------------------------------------------
 
 struct Link {                              // a player who comes from Discord's page
-  sockaddr_in from{};
+  Peer from{};
   LvLinked is{};                           // LV_WAIT until Discord has answered
   Bytes verifier;
   u64 at = 0;
@@ -713,7 +749,7 @@ int linked(Link& l, u64 discord, const std::string& user) {
   return LV_OK;
 }
 
-void link(const sockaddr_in& from, const LvLink& q) {
+void link(const Peer& from, const LvLink& q) {
   const u64 now = now_ms(), slot = now / 30000;
   const Bytes nonce(q.nonce, q.nonce + 16), who(q.who, q.who + 16);
   LvLinked is{};
@@ -1031,6 +1067,43 @@ void match_with(Client& c, u32 id) {
   say(c, LV_MATCH_KEY, &k, sizeof k);
 }
 
+// A connection of his game to its maker's own server: there is none any more, blaze.cpp answers. What it says goes out as fast
+// as he takes it (wires_run), and leaves room for the rest.
+void wire(Client& c, Reader& r) {
+  const LvWire w = r.get<LvWire>();
+  if (!r.ok || c.game->ea.empty()) return;
+  if (w.what == LV_W_OPEN) {
+    c.wires.erase(w.wire);
+    if (c.wires.size() < LV_WIRES) c.wires[w.wire] = std::make_unique<Blaze>(c.ea, c.a->xuid, c.a->name);
+    return;
+  }
+  const auto i = c.wires.find(w.wire);
+  if (i == c.wires.end()) return;
+  if (w.what == LV_W_CLOSE) c.wires.erase(i);
+  else if (w.what == LV_W_DATA) i->second->in(r.p, size_t(r.n));
+}
+void wires_run(Client& c) {
+  for (auto i = c.wires.begin(); i != c.wires.end();) {
+    Blaze& b = *i->second;
+    b.run(now_ms());
+    size_t sent = 0;
+    while (sent < b.out.size() && room(c)) {
+      const size_t n = std::min<size_t>(b.out.size() - sent, LV_WIRE_PART);
+      Writer w;
+      w << LvWire{i->first, LV_W_DATA};
+      w.raw(b.out.data() + sent, n);
+      say(c, LV_WIRED, w);
+      sent += n;
+    }
+    b.out.erase(0, sent);
+    if (b.out.size() > (4 << 20)) { b.out.clear(); b.over = true; }        // (he asks and does not listen)
+    if (b.over && b.out.empty() && room(c)) {
+      say(c, LV_WIRED, Writer() << LvWire{i->first, LV_W_CLOSE});
+      i = c.wires.erase(i);
+    } else ++i;
+  }
+}
+
 void handle(Client& c, int kind, const u8* body, int n) {
   Reader r{body, n};
   switch (kind) {
@@ -1068,6 +1141,7 @@ void handle(Client& c, int kind, const u8* body, int n) {
       return;
     }
     case LV_BOARD_GET: return board_get(c, r);
+    case LV_WIRE: return wire(c, r);
     case LV_RATE: { const LvRate q = r.get<LvRate>(); if (r.ok) rate(*c.game, *c.a, q); return; }
     case LV_STATS_GET: {
       const u32 req = r.get<u32>();
@@ -1089,7 +1163,7 @@ void handle(Client& c, int kind, const u8* body, int n) {
 
 // ---- Two match sockets that look for each other ------------------------------------------------------------
 
-void meet(const sockaddr_in& from, const LvMeet& q) {
+void meet(const Peer& from, const LvMeet& q) {
   if (q.side > 1) return;
   for (auto& x : g_matches) {
     Match& m = *x;
@@ -1115,7 +1189,7 @@ void meet(const sockaddr_in& from, const LvMeet& q) {
   }
 }
 
-void pass_on(const sockaddr_in& from, const u8* data, int n) {
+void pass_on(const Peer& from, const u8* data, int n) {
   const auto i = g_places.find(place(from));
   if (i == g_places.end()) return;
   Match& m = *i->second.first;
@@ -1128,7 +1202,7 @@ void pass_on(const sockaddr_in& from, const u8* data, int n) {
   send_to(m.at[!me], data, n);
 }
 
-void packet(const sockaddr_in& from, const u8* data, int n) {
+void packet(const Peer& from, const u8* data, int n) {
   const u64 now = now_ms();
   u32 magic;
   if (n < 4) return;
@@ -1176,6 +1250,20 @@ void packet(const sockaddr_in& from, const u8* data, int n) {
   if (!what) return;
   if (fresh) c->at = from;                 // (his router may have given him another port)
   if (what == 3) return drop(*c, "signed out");
+  if (what == 4) {                         // for somebody in his match
+    LvPeer p;
+    if (kind != LV_PEER || bytes < int(sizeof p) || c->game->ea.empty()) return;
+    std::memcpy(&p, body, sizeof p);
+    Client* to = client_of(p.xuid);
+    if (!to || to == c || to->gone || to->game != c->game || !c->game->world.together(c->a->xuid, p.xuid)) return;
+    if (!c->packets.take(now, 600, 1200) || !c->bytes.take(now, 300000, 600000, bytes)) return;
+    Bytes on(body, body + bytes);
+    p.xuid = c->a->xuid;
+    std::memcpy(on.data(), &p, sizeof p);
+    u8 b[sizeof(LvHead) + LV_PEER_ROOM + LV_MAC];
+    out(to, b, lv_seal(&to->pipe, b, LV_PEERED, 0, on.data(), bytes));
+    return;
+  }
   if (what == 2) {
     if (!c->messages.take(now, 30, 200)) { log("%s: too many messages", c->a->name.c_str()); return drop(*c, "was signed out"); }
     handle(*c, kind, body, bytes);
@@ -1202,6 +1290,7 @@ void tick() {
       if (const Account* f = account(*c->news.begin())) show_now(*c, *f);
       c->news.erase(c->news.begin());
     }
+    wires_run(*c);
     lv_pipe_run(&c->pipe, now, 10000, out, c.get());
     if (now - c->pipe.heard > kSilence) drop(*c, "is gone");
   }
@@ -1244,6 +1333,7 @@ void usage() {
   std::printf(
       "fourthdown-server: the meeting point for online matches of the PC ports of Xbox games\n\n"
       "  --port <n>         UDP port (%d)\n"
+      "  --port360 <n>      UDP port for games of the Xbox 360 (%d); 0 = none of them\n"
       "  --bind <address>   only this address of the PC (all)\n"
       "  --data <folder>    where the players' names, friends and records are kept (server_data)\n"
       "  --name <text>      what the server calls itself\n"
@@ -1252,7 +1342,7 @@ void usage() {
       "                     With Discord, nobody can link an account through another address then\n"
       "  --closed           no new names: only players who were here before\n"
       "  --verbose          players' addresses in the log\n",
-      LV_PORT);
+      LV_PORT, LV_PORT_360);
   std::printf("\nlatestnews.txt in the data folder is shown to the players when they sign in;\none in games/<game> there is for that game only.");
   std::printf("\nThe Discord sign-in is on when there is a discord.txt in the data folder (README.md).\n");
 }
@@ -1263,9 +1353,10 @@ bool options(int argc, char** argv) {
     const char* v = i + 1 < argc ? argv[i + 1] : nullptr;
     if (a == "--closed") { g_opt.closed = true; continue; }
     if (a == "--verbose") { g_opt.verbose = true; continue; }
-    if (!v || (a != "--port" && a != "--bind" && a != "--data" && a != "--name" && a != "--players" && a != "--address")) return false;
+    if (!v || (a != "--port" && a != "--port360" && a != "--bind" && a != "--data" && a != "--name" && a != "--players" && a != "--address")) return false;
     ++i;
     if (a == "--port") g_opt.port = std::atoi(v);
+    else if (a == "--port360") g_opt.port360 = std::atoi(v);
     else if (a == "--bind") g_opt.bind = v;
     else if (a == "--data") g_opt.data = v;
     else if (a == "--address") {
@@ -1275,7 +1366,29 @@ bool options(int argc, char** argv) {
     else if (a == "--name") g_opt.name = std::string(v).substr(0, 23);
     else g_opt.players = size_t(std::max(2, std::atoi(v)));
   }
-  return g_opt.port > 0 && g_opt.port < 65536;
+  return g_opt.port > 0 && g_opt.port < 65536 && g_opt.port360 >= 0 && g_opt.port360 < 65536 && g_opt.port != g_opt.port360;
+}
+
+// 1: open; 0: another program has it; -1: --bind is no address.
+int open_door(Door& d, int port) {
+  d.s = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+  sockaddr_in at{};
+  at.sin_family = AF_INET;
+  at.sin_port = htons(uint16_t(port));
+  if (!g_opt.bind.empty() && inet_pton(AF_INET, g_opt.bind.c_str(), &at.sin_addr) != 1) return -1;
+  if (bind(d.s, reinterpret_cast<sockaddr*>(&at), sizeof at)) return 0;
+  int room = 1 << 20;
+  setsockopt(d.s, SOL_SOCKET, SO_RCVBUF, reinterpret_cast<const char*>(&room), sizeof room);
+#ifdef _WIN32
+  u_long on = 1;
+  DWORD off = 0, ret;
+  ioctlsocket(d.s, FIONBIO, &on);
+  WSAIoctl(d.s, _WSAIOW(IOC_VENDOR, 12), &off, sizeof off, nullptr, 0, &ret, nullptr, nullptr);   // SIO_UDP_CONNRESET
+#else
+  fcntl(d.s, F_SETFL, fcntl(d.s, F_GETFL) | O_NONBLOCK);
+#endif
+  d.open = true;
+  return 1;
 }
 
 void own_addresses() {
@@ -1336,30 +1449,22 @@ int main(int argc, char** argv) {
     return 1;
   }
   if (g_opt.discord && !discord_built()) { std::printf("This program was built without libcurl, so it cannot ask Discord.\n"); return 1; }
-  g_socket = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
-  sockaddr_in at{};
-  at.sin_family = AF_INET;
-  at.sin_port = htons(uint16_t(g_opt.port));
-  if (!g_opt.bind.empty() && inet_pton(AF_INET, g_opt.bind.c_str(), &at.sin_addr) != 1) { std::printf("--bind: %s is no address\n", g_opt.bind.c_str()); return 2; }
-  if (bind(g_socket, reinterpret_cast<sockaddr*>(&at), sizeof at)) {
-    std::printf("UDP port %d cannot be used: another program, or another copy of this one, has it.\n", g_opt.port);
-    return 1;
+  if (const int is = open_door(g_doors[0], g_opt.port); is < 1) {
+    if (is) std::printf("--bind: %s is no address\n", g_opt.bind.c_str());
+    else std::printf("UDP port %d cannot be used: another program, or another copy of this one, has it.\n", g_opt.port);
+    return is ? 2 : 1;
   }
-  int room = 1 << 20;
-  setsockopt(g_socket, SOL_SOCKET, SO_RCVBUF, reinterpret_cast<const char*>(&room), sizeof room);
+  const bool can360 = g_opt.port360 && open_door(g_doors[1], g_opt.port360) == 1;
 #ifdef _WIN32
-  u_long on = 1;
-  DWORD off = 0, ret;
-  ioctlsocket(g_socket, FIONBIO, &on);
-  WSAIoctl(g_socket, _WSAIOW(IOC_VENDOR, 12), &off, sizeof off, nullptr, 0, &ret, nullptr, nullptr);   // SIO_UDP_CONNRESET
   SetConsoleCtrlHandler(on_console, TRUE);
 #else
-  fcntl(g_socket, F_SETFL, fcntl(g_socket, F_GETFL) | O_NONBLOCK);
   std::signal(SIGINT, [](int) { g_stop = 1; });
   std::signal(SIGTERM, [](int) { g_stop = 1; });
 #endif
   log("%s: UDP port %d, %zu known player%s%s", g_opt.name.c_str(), g_opt.port, g_accounts.size(), g_accounts.size() == 1 ? "" : "s", g_opt.closed ? ", no new ones" : "");
-  for (const auto& [t, g] : g_games) log("for %s (%s, games/%s)", g.name.c_str(), hex32(t).c_str(), g.folder.c_str());
+  if (can360) log("games of the Xbox 360: UDP port %d", g_opt.port360);
+  else if (g_opt.port360) log("NO XBOX 360 GAMES: UDP port %d cannot be used, another program has it (--port360 for another one)", g_opt.port360);
+  for (const auto& [t, g] : g_games) log("for %s (%s, games/%s)%s", g.name.c_str(), hex32(t).c_str(), g.folder.c_str(), g.x360 ? ", Xbox 360" : "");
   if (!g_opt.discord) {
     std::error_code e;
     log("NO DISCORD SIGN-IN: there is no discord.txt in %s", std::filesystem::absolute(g_opt.data, e).string().c_str());
@@ -1376,25 +1481,29 @@ int main(int argc, char** argv) {
   u64 last = 0;
   while (!g_stop) {
 #ifdef _WIN32
-    WSAPOLLFD p{g_socket, POLLRDNORM, 0};
-    WSAPoll(&p, 1, 10);
+    WSAPOLLFD p[2];
+    for (int i = 0; i < 2; ++i) p[i] = {g_doors[i].s, POLLRDNORM, 0};
+    WSAPoll(p, can360 ? 2 : 1, 10);
 #else
-    pollfd p{g_socket, POLLIN, 0};
-    poll(&p, 1, 10);
+    pollfd p[2];
+    for (int i = 0; i < 2; ++i) p[i] = {g_doors[i].s, POLLIN, 0};
+    poll(p, can360 ? 2 : 1, 10);
 #endif
-    for (int k = 0; k < 2000; ++k) {
-      u8 b[2048];
-      sockaddr_in from{};
-      socklen_t size = sizeof from;
-      const int n = int(recvfrom(g_socket, reinterpret_cast<char*>(b), sizeof b, 0, reinterpret_cast<sockaddr*>(&from), &size));
-      if (n < 0) {
+    for (u8 door = 0; door < (can360 ? 2 : 1); ++door)
+      for (int k = 0; k < 2000; ++k) {
+        u8 b[2048];
+        Peer from{};
+        from.door = door;
+        socklen_t size = sizeof(sockaddr_in);
+        const int n = int(recvfrom(g_doors[door].s, reinterpret_cast<char*>(b), sizeof b, 0, reinterpret_cast<sockaddr*>(static_cast<sockaddr_in*>(&from)), &size));
+        if (n < 0) {
 #ifdef _WIN32
-        if (WSAGetLastError() == WSAEMSGSIZE) continue;
+          if (WSAGetLastError() == WSAEMSGSIZE) continue;
 #endif
-        break;
+          break;
+        }
+        packet(from, b, n);
       }
-      packet(from, b, n);
-    }
     if (const u64 t = now_ms(); t - last >= 10) { last = t; tick(); }
   }
   for (auto& [id, c] : g_clients) if (!c->gone) lv_pipe_bye(&c->pipe, out, c.get());

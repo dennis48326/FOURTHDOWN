@@ -9,6 +9,8 @@
 
 struct Game {
   uint32_t title = 0;                      // the Xbox's number for it (default.xbe has it)
+  bool x360 = false;                       // a game of the Xbox 360: it comes in at the other port
+  std::map<std::string, std::map<std::string, std::string>> ea;     // what its maker's own server told it, by section (ea.txt, blaze.hpp)
   std::string folder, name;                // folder: games/<this> in the data folder
   std::map<uint32_t, std::string> boards;  // leaderboards, by the game's number
   uint16_t matches = 1;                    // the value of each that counts ranked matches,
@@ -24,5 +26,5 @@ struct Game {
 // false: why says what is wrong.
 bool read_game(std::istream& from, Game& game, std::string& why);
 
-struct BuiltInGame { const char *folder, *text; };
+struct BuiltInGame { const char *folder, *text, *ea; };
 extern const BuiltInGame kBuiltInGames[];  // the last one has no folder. Made by server.cmake

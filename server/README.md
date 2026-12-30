@@ -1,7 +1,7 @@
 # fourthdown-server
 
 The meeting point for online matches: it takes the place of Xbox Live for the PC port of ESPN NFL 2K5, and can do so for ports of
-other Xbox games at the same time ([Games](#games)). The game's own
+other games of the Xbox and the Xbox 360 at the same time ([Games](#games), [Xbox 360](#xbox-360)). The game's own
 XBOX LIVE menus work with it as they were: sign-in, Quick Match, OptiMatch, Create Match, friends, invitations, records.
 
 It introduces two players to each other. The match itself runs directly between their PCs; only when two routers do not
@@ -30,6 +30,7 @@ In both cases the key file is as good as a password: nobody else should get it.
 | Option | |
 |---|---|
 | `--port <n>` | UDP port, 32100 if not given. Players then enter `address:port` |
+| `--port360 <n>` | UDP port for games of the Xbox 360, 32360 if not given. 0: none of them. In `server_override=` the port has to be there then |
 | `--data <folder>` | where names, friends and records are kept |
 | `--name <text>` | what the server calls itself |
 | `--players <n>` | at most so many at once (200) |
@@ -51,8 +52,8 @@ shown as online there; an invitation waits until the friend is in the game it is
 A game says at the sign-in which one it is, by the number the Xbox gave it (the title id in its `default.xbe`). Games the server does
 not know are refused. It knows:
 
-- those in `server/games` here: a folder with a `game.txt` for each, built into the program. For now ESPN NFL 2K5 (`nfl2k5`)
-  and ESPN NHL 2K5 (`nhl2k5`; no matches there yet).
+- those in `server/games` here: a folder with a `game.txt` for each, built into the program. For now ESPN NFL 2K5 (`nfl2k5`),
+  ESPN NHL 2K5 (`nhl2k5`; no matches there yet) and, for the Xbox 360, Tiger Woods PGA TOUR 14 (`tw14`).
 - those in `games` in the data folder, in the same form: `server_data/games/<any name>/game.txt`. That needs no new server, only a
   restart. One with the number of a built-in game takes its place.
 
@@ -62,6 +63,7 @@ What `game.txt` can say (a line each, `#` for remarks; `server/games/nfl2k5/game
 |---|---|
 | `title 53450030` | the game's number, needed |
 | `name ESPN NFL 2K5` | its name, needed |
+| `console 360` | a game of the Xbox 360: it comes in at the other port. Without this line, or with `console xbox`: the first Xbox |
 | `board 1 NFL Overall` | a leaderboard: the game's number for it, and a name for people. It is sorted by value 0xFFFE |
 | `matches 1` | the value of each board that counts ranked matches (1 if not given). `matches 1 1`: value 1 of board 1 counts them for all boards |
 | `least 3` | board 3 has something of which less is better (goals against): the fewest a match come first |
@@ -72,10 +74,30 @@ A game that needs more than that needs code: so far none does.
 
 The game's own side of it, for a port that is to use this server: `live/README.md`.
 
+## Xbox 360
+
+Games of the Xbox 360 use the same program, players, friends, Discord sign-in and bans, but come in at a UDP port of their own: 32360. **It has
+to be forwarded in the router too** (or opened in the firewall), like 32100. A game at the wrong port is told that the server is not for it. If another
+program has the port, the server says so when it starts and goes on without these games.
+
+Many of these games used Xbox Live only to know who the player is, and had the rest at their maker's own server. For EA's games `blaze.cpp`
+answers in its place ("Blaze" is what EA's server was called): the sign-in, the player's settings, which it keeps here, rooms with chat, matches and the search for one (`blaze_games.cpp`), and empty lists for the
+rest. What it does not know it says, and the game shows that it is not available. The game's words with it go through the player's
+connection to this server; no other port is needed. What EA's server told a game when it started is in `ea.txt` next to its `game.txt`; the
+rooms (`[rooms <view>]`) and what a match is when two who search do not care (`[any]`) are there too.
+
+The packets of such a match go through this server, unlike those of the first Xbox's games; at most 300 KB a second from each player.
+They are passed on only between players of the same match. Results are not kept yet.
+
+With `--verbose` the log has every question of a game to its maker's server: that is where to begin for one more game, or for more of this one.
+
 **From an older server:** the new one changes `accounts.txt` to a form with the games in it, once, and keeps the old file as
 `accounts-before-games.txt`. The records so far are ESPN NFL 2K5's. To go back to the older program, put that file in the place of
 `accounts.txt`; what happened since is lost then. Older versions of the game work with this server, and this version of the game
 with an older server.
+
+What a game of the Xbox 360 keeps here is in `accounts.txt` as lines that begin with `kept`. A server from before does not know them: take these lines out
+to go back to one.
 
 ## The latest news
 
@@ -126,7 +148,7 @@ one on the same page. No bot, no website, no certificate and no open web port ar
 
 What the players see: the button opens Discord in their browser, they agree, and the ONLINE page shows their Discord name. From then on
 the game signs in by itself. The server never sees a Discord password or e-mail address; it keeps the account's number, its
-user name and the keys of its PCs (five at most, the oldest goes first).
+user name and the keys of its PCs (twenty at most, one for each game on each PC; the oldest goes first).
 
 - The name in the game is the Discord user name, cut to 15 letters, with "-" for "_" (the game's lettering has none). If two are the same then,
   the second gets a number. A new user name is taken over at the next SIGN IN WITH DISCORD.
@@ -138,7 +160,7 @@ user name and the keys of its PCs (five at most, the oldest goes first).
 
 ## Where to run it
 
-**A PC at home (a mini-PC).** In the router, forward UDP port 32100 to that PC. Players outside enter your internet address,
+**A PC at home (a mini-PC).** In the router, forward the UDP ports 32100 and 32360 to that PC. Players outside enter your internet address,
 those inside the PC's own address. Two things can get in the way:
 
 - Some internet providers share one address between customers ("CGNAT"). Then nobody can reach a server at home,
@@ -150,7 +172,7 @@ If the server and a player are in the same home and the opponent is elsewhere, t
 address, if the router allows that. Otherwise the server sees only an inside address, which is no use to the opponent, and
 the match usually has to go through the server.
 
-**A small cloud server.** The cheapest size is enough. Open UDP port 32100 in its firewall. Best with a name of your own (such as
+**A small cloud server.** The cheapest size is enough. Open the UDP ports 32100 and 32360 in its firewall. Best with a name of your own (such as
 `play.example.com`), so that a move changes nothing for the players. If the name is with Cloudflare, set it to "DNS only": its
 proxy passes web pages on, not this.
 

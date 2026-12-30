@@ -15,6 +15,7 @@ bool read_game(std::istream& from, Game& g, std::string& why) {
     bool good = true;
     if (what == "title") good = bool(s >> std::hex >> g.title) && g.title;
     else if (what == "name") good = !(g.name = rest()).empty();
+    else if (what == "console") { const std::string c = rest(); g.x360 = c == "360"; good = c == "360" || c == "xbox"; }
     else if (what == "board") {
       uint32_t n = 0;
       good = bool(s >> n) && n && !(g.boards[n] = rest()).empty();

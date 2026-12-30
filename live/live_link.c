@@ -14,7 +14,7 @@
 #define LL_ANSWER 8000                  /* ms to sign in */
 #define LL_SILENCE 25000                /* ms without a word: lost */
 
-typedef struct { int kind, bytes; uint8_t body[LV_BODY]; } Got;
+typedef struct { int kind, bytes; uint8_t body[LV_PEER_ROOM]; } Got;
 
 static struct {
     SOCKET s;
@@ -171,7 +171,7 @@ static void take(const uint8_t *b, int bytes)
     if (L.in - L.out >= LL_QUEUE) return;               /* the game does not listen now: they are sent again */
     what = lv_pipe_take(&L.pipe, b, bytes, GetTickCount64(), &kind, &body, &size, &fresh);
     if (what == 3) { failed(LV_LOST); return; }
-    if (what != 2) return;
+    if (what != 2 && what != 4) return;
     if (kind == LV_KICK) { failed(size ? body[0] : LV_LOST); return; }
     L.q[L.in % LL_QUEUE].kind = kind;
     L.q[L.in % LL_QUEUE].bytes = size;
@@ -324,6 +324,15 @@ int ll_send(int kind, const void *body, int bytes)
 {
     int ok;
     LOCKED(ok = L.state == LL_ON && lv_pipe_put(&L.pipe, kind, body, bytes));
+    return ok;
+}
+
+int ll_send_loose(int kind, const void *body, int bytes)
+{
+    uint8_t b[sizeof(LvHead) + LV_PEER_ROOM + LV_MAC];
+    int ok;
+    if (bytes > LV_PEER_ROOM) return 0;
+    LOCKED(ok = L.state == LL_ON; if (ok) put(NULL, b, lv_seal(&L.pipe, b, kind, 0, body, bytes)));
     return ok;
 }
 

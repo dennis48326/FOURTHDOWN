@@ -24,6 +24,7 @@ extern "C" {
 
 #define LV_VERSION 2u                   /* one more when the two programs no longer understand each other */
 #define LV_PORT 32100
+#define LV_PORT_360 32360               /* the same server's port for Xbox 360 games: everything else is the same on both */
 #define LV_DISCORD_PORT 32101           /* TCP on the player's own PC only, while he signs in: Discord sends his browser there */
 #define LV_DISCORD_BACK "http://127.0.0.1:32101/discord"        /* registered with Discord, letter by letter */
 #define LV_MAGIC 0x3156444Cu            /* "LDV1" */
@@ -54,6 +55,8 @@ enum {
     LV_STATS_GET,                       /* u32 req, u64 whose; then LvStat ... (type and value unused) */
     LV_BOARD_GET,                       /* LvBoardGet, then u16 which values ... */
     LV_RATE,                            /* LvRate: how a ranked match went, for the rating */
+    LV_WIRE,                            /* LvWire, then data: a connection of the game to its maker's own server (EA's), as if there were one */
+    LV_PEER,                            /* LvPeer (whom), then data: a packet for somebody in the same match. Without a number: it may get lost, as over the internet */
     /* server -> game */
     LV_SESSION_IS = 64,                 /* LvSessionIs */
     LV_FOUND,                           /* LvFound, then its attributes */
@@ -64,7 +67,9 @@ enum {
     LV_STATS_ARE,                       /* u32 req; then LvStat ... */
     LV_KICK,                            /* u8 why (below) */
     LV_NEWS,                            /* u8 part (0 ...), u8 parts; then some of the text, a byte a letter, lines end with \n */
-    LV_BOARD_IS                         /* LvBoardIs, then its rows: LvBoardRow, then LvBoardValue for each asked for */
+    LV_BOARD_IS,                        /* LvBoardIs, then its rows: LvBoardRow, then LvBoardValue for each asked for */
+    LV_WIRED,                           /* LvWire, then data: the other way */
+    LV_PEERED                           /* LvPeer (from whom), then data */
 };
 
 /* why not */
@@ -128,6 +133,12 @@ typedef struct { uint64_t with; double won, weight; } LvRate;                   
 typedef struct { uint32_t ip; uint16_t port; } LvPlace;                                 /* as in a sockaddr_in */
 typedef struct { uint32_t magic; uint8_t key[16], side, places; LvPlace own[3]; } LvMeet;  /* its addresses on its own network */
 typedef struct { uint32_t magic; uint8_t key[16], side, places; LvPlace at[4]; } LvMet;    /* where the other one is; places 0 = not here yet */
+enum { LV_W_DATA, LV_W_OPEN, LV_W_CLOSE };
+#define LV_WIRES 8                      /* at most so many at once */
+typedef struct { uint8_t wire, what; } LvWire;           /* wire: the game's number for it. OPEN: then the name it asked for and ":port"; no answer */
+#define LV_WIRE_PART (LV_BODY - 2)
+typedef struct { uint64_t xuid; uint16_t from, to; } LvPeer;                             /* from, to: the games' own port numbers */
+#define LV_PEER_ROOM 1400               /* with the LvPeer: more than LV_BODY, since games fill their packets up to what the Xbox let through */
 #pragma pack(pop)
 
 /* ---- numbers nobody else can make (SHA-256, HMAC) ---- */
@@ -161,7 +172,7 @@ typedef void (*LvOut)(void *to, const void *data, int bytes);
 
 void lv_pipe_open(LvPipe *p, uint32_t id, const uint8_t key[32], int server, uint64_t now);
 /* A packet for this pipe: 0 = not genuine; 1 = nothing new in it; 2 = a message: kind, and body within the packet;
- * 3 = goodbye. fresh: newer than all before, so its sender's address is where to answer. */
+ * 3 = goodbye; 4 = one without a number (LV_PEER, LV_PEERED). fresh: newer than all before, so its sender's address is where to answer. */
 int lv_pipe_take(LvPipe *p, const uint8_t *packet, int bytes, uint64_t now, int *kind, const uint8_t **body, int *body_bytes, int *fresh);
 int lv_pipe_put(LvPipe *p, int kind, const void *body, int bytes);                      /* 0 = no room: the other side is gone */
 /* Sends what is new or was not confirmed in time, and a sign of life every `alive` ms. */

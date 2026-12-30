@@ -169,8 +169,9 @@ int lv_pipe_take(LvPipe *p, const uint8_t *packet, int bytes, uint64_t now, int 
     LvHead h;
     uint8_t m[LV_MAC];
     const int n = bytes - (int)sizeof h - LV_MAC;
-    if (n < 0 || n > LV_BODY) return 0;
+    if (n < 0) return 0;
     memcpy(&h, packet, sizeof h);
+    if (n > (h.kind == LV_PEER || h.kind == LV_PEERED ? LV_PEER_ROOM : LV_BODY)) return 0;
     if (h.magic != LV_MAGIC || h.id != p->id) return 0;
     mac(p, !p->server, packet, bytes - LV_MAC, m);
     if (!lv_same(m, packet + bytes - LV_MAC, LV_MAC)) return 0;
@@ -185,7 +186,13 @@ int lv_pipe_take(LvPipe *p, const uint8_t *packet, int bytes, uint64_t now, int 
         }
         ++p->first;
     }
-    if (!h.seq) return 1;
+    if (!h.seq) {
+        if (h.kind != LV_PEER && h.kind != LV_PEERED) return 1;
+        *kind = h.kind;
+        *body = packet + sizeof h;
+        *body_bytes = n;
+        return 4;
+    }
     p->owe = 1;
     if (h.seq != p->got + 1) return 1;                              /* again, or one is missing: it will come */
     p->got = h.seq;
