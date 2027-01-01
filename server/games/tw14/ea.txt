@@ -84,6 +84,35 @@ O_OP_DND = 0
 [rooms Public Rooms]
 Lobby = Clubhouse, Practice Green, The 19th Hole
 
+# What the game finds of a player who is new here. Without it, it takes him for one whose EA account it has to ask for, and shows
+# the pages "welcome back" and "news by e-mail" after every sign-in, with EA's texts, which nobody has.
+[new player]
+FirstTimeFlag = 0
+
+# Texts the game asks for by name (our words, EA's are not known). One that is missing is shown as an empty box
+[texts]
+OSDK_CLUBS_ALREADY_MEMBER = "You are already a member of a country club."
+OSDK_CLUBS_CLUB_NOT_LOADED = "The country club could not be loaded."
+OSDK_CLUBS_CREATE_FAILURE = "The country club could not be created."
+OSDK_CLUBS_INVALID_CLUB = "This country club does not exist."
+OSDK_CLUBS_INVITE_FAILED_PENDING_PETITION = "This player has already asked to join your country club."
+OSDK_CLUBS_INVITEE_ALREADY_MEMBER = "This player is already a member of a country club."
+OSDK_CLUBS_LEAVE_FAILURE = "You could not leave the country club."
+OSDK_CLUBS_LOADDATA_FAILURE = "The country club's data could not be loaded."
+OSDK_CLUBS_MAKEUSERGM_FAILURE = "This player could not be made a manager of the country club."
+OSDK_CLUBS_MODIFY_CLUB_FAILURE = "The country club could not be changed."
+OSDK_CLUBS_MODIFY_CLUB_SUCCESS = "The country club has been changed."
+OSDK_CLUBS_NO_INVITATIONS_DATA = "There are no invitations."
+OSDK_CLUBS_NOT_A_GM = "Only a manager of the country club can do this."
+OSDK_CLUBS_NOT_MEMBER = "You are not a member of a country club."
+OSDK_CLUBS_PETITION_FAILED_PENDING_INVITE = "This country club has already invited you."
+OSDK_CLUBS_PETITION_SENT_SUCCESS = "Your request to join has been sent."
+OSDK_CLUBS_RECORDS_LOAD_FAIL = "The country club's records could not be loaded."
+OSDK_CLUBS_TROPHY_LOAD_FAIL = "The country club's trophies could not be loaded."
+OSDK_CLUBS_USER_NO_LONGER_MEMBER = "This player is no longer a member of the country club."
+OSDK_CLUBS_USER_NOT_FOUND = "This player was not found."
+OSDK_CLUBS_WIPE_STATS_FAILURE = "The statistics could not be deleted."
+
 # Searches with this version are for the voice chat next to a match: nobody is found for them (../../blaze_games.cpp)
 [matches]
 alone = match_club_protocol
