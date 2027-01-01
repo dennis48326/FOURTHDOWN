@@ -41,7 +41,7 @@ static void live_game_records(void);                /* (NFL_LIVE_TRACE: what the
 #define LV_DONE(value, n) do { g_eax = (uint32_t)(value); RET(n); } while (0)
 
 enum { LT_FREE, LT_DONE, LT_LOGON, LT_USERS, LT_SESSION, LT_SEARCH, LT_START, LT_FRIENDS, LT_READ, LT_ADD, LT_BOARD };
-enum { LM_USERS = 0, LM_FOUND = 0x200, LM_POINTERS = 0xA80, LM_PROBE = 0xB00, LM_PROBE_OWN = 0xD80, LM_TEXT = 0xE00, LM_BYTES = 0x1400 };
+enum { LM_FOUND = 0x200, LM_POINTERS = 0xA80, LM_PROBE = 0xB00, LM_PROBE_OWN = 0xD80, LM_TEXT = 0xE00, LM_USERS = 0x1400, LM_BYTES = 0x1780 };      /* (8 users: NHL 2K5 looks at as many) */
 #define LV_FOUND_BYTES 0x54u
 #define LV_TOLDS 32
 typedef struct { int kind, left; uint32_t result, req, specs, count; } LvTask;

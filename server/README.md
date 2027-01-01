@@ -53,7 +53,7 @@ A game says at the sign-in which one it is, by the number the Xbox gave it (the 
 not know are refused. It knows:
 
 - those in `server/games` here: a folder with a `game.txt` for each, built into the program. For now ESPN NFL 2K5 (`nfl2k5`),
-  ESPN NHL 2K5 (`nhl2k5`; no matches there yet), ESPN NBA 2K5 (`nba2k5`) and, for the Xbox 360, Tiger Woods PGA TOUR 14 (`tw14`)
+  ESPN NHL 2K5 (`nhl2k5`), ESPN NBA 2K5 (`nba2k5`) and, for the Xbox 360, Tiger Woods PGA TOUR 14 (`tw14`)
   and NHL 11 (`nhl11`).
 - those in `games` in the data folder, in the same form: `server_data/games/<any name>/game.txt`. That needs no new server, only a
   restart. One with the number of a built-in game takes its place.

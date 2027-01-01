@@ -20,8 +20,8 @@ The code calls settings `NFL_...`; each game has its own letters there (`live_en
 
 ## A module
 
-`../src/live.inc` is NFL 2K5's, and the example. ESPN NHL 2K5's (a port of its own, not in this repository) does without matches so far: it
-is the table, the news and about twenty functions of the game.
+`../src/live.inc` is NFL 2K5's, and the example. ESPN NHL 2K5's and NBA 2K5's (ports of their own, not in this
+repository) have another for the matches, `netplay.inc`.
 
 It is included in the file with the game's replaced functions, since it needs the game's
 memory at hand (the list is at the top of `live_xbox.inc`), and has:
