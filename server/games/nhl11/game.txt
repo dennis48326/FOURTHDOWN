@@ -1,0 +1,4 @@
+# NHL 11, for the server (README.md, "Games"). What EA's server told it is in ea.txt.
+title 454108FD
+name NHL 11
+console 360

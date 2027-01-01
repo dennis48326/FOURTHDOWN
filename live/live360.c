@@ -219,6 +219,30 @@ static void peered(const uint8_t *b, int bytes)         /* for the game */
     ReleaseSRWLockExclusive(&s_lock);
 }
 
+/* Tests: with <env>_NET_DELAY=<ms>, what other players send comes that much later, as from far away. */
+static void peered_late(const uint8_t *b, int bytes)    /* (b NULL: only what is due) */
+{
+    typedef struct Late { struct Late *next; ULONGLONG due; int bytes; uint8_t b[1]; } Late;
+    static Late *first, **last = &first;
+    static int delay = -1;
+    if (delay < 0) { const char *e = live_env("NET_DELAY"); delay = e ? atoi(e) : 0; }
+    if (delay <= 0) { if (b) peered(b, bytes); return; }
+    if (b && bytes > 0) {
+        Late *l = malloc(sizeof *l + bytes);
+        if (!l) return;
+        l->next = NULL; l->due = GetTickCount64() + delay; l->bytes = bytes;
+        memcpy(l->b, b, bytes);
+        *last = l; last = &l->next;
+    }
+    while (first && first->due <= GetTickCount64()) {
+        Late *l = first;
+        first = l->next;
+        if (!first) last = &first;
+        peered(l->b, l->bytes);
+        free(l);
+    }
+}
+
 static void peers_run(const fd_set *in)                 /* and from it */
 {
     int i, k, n;
@@ -379,8 +403,9 @@ static DWORD WINAPI wires_thread(LPVOID unused)
         if (!in.fd_count) Sleep(5);
         else if (select(0, &in, NULL, NULL, &wait) > 0)
             { peers_run(&in); for (i = 0; i < n; ++i) if (FD_ISSET(G.host[i].s, &in)) come_in(&G.host[i]); }
+        peered_late(NULL, 0);
         while ((n = ll_recv(&kind, b, sizeof b)) >= 0) {
-            if (kind == LV_PEERED) peered(b, n);
+            if (kind == LV_PEERED) peered_late(b, n);
             else if (kind == LV_WIRED) wired(b, n);
             else if (kind == LV_FRIEND_IS) { friend_is(b, n); news = 1; }
         }
@@ -434,6 +459,7 @@ int l3_wait(int ms)
 }
 
 int l3_on(void) { return G.on; }
+int l3_why(char *text, int room) { ll_explain(text, room); return ll_why(); }
 uint64_t l3_xuid(void) { uint64_t x; LOCKED(x = G.xuid); return x; }
 void l3_name(char *name, int room) { LOCKED(snprintf(name, room, "%s", G.name)); }
 int l3_friends(L3Friend *to, int room)
@@ -447,7 +473,7 @@ uint16_t l3_port(const char *host, uint16_t port)
 {
     uint16_t here = 0;
     int i;
-    if (!s_thread) return 0;
+    if (!s_thread || !G.on) return 0;   /* (to be let in and thrown out at once is no "not there" for a game: it tries again without end) */
     AcquireSRWLockExclusive(&s_lock);
     for (i = 0; i < G.hosts && (G.host[i].port != port || strcmp(G.host[i].host, host)); ++i) {}
     if (i < G.hosts) here = G.host[i].here;

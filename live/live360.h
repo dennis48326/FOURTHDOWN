@@ -21,11 +21,13 @@ void l3_stop(void);                             /* signs out */
 void l3_server(const char *server, char *full, int room);       /* with the port, for live_discord.h too */
 int l3_wait(int ms);                            /* until it is decided. 1 = signed in */
 int l3_on(void);
+int l3_why(char *text, int room);               /* while he is not signed in: LV_ELSEWHERE ... (live_proto.h), and in words */
 uint64_t l3_xuid(void);
 void l3_name(char *name, int room);
 int l3_friends(L3Friend *to, int room);         /* how many */
 void l3_invite(int what, uint64_t xuid, uint64_t session);      /* LV_I_SEND ...: a friend, to a session of the console */
-uint16_t l3_port(const char *host, uint16_t port);      /* a TCP port of this PC that stands for this one. 0 = no */
+uint16_t l3_port(const char *host, uint16_t port);      /* a TCP port of this PC that stands for this one. 0 = no,
+                                                           as while he is not signed in: the game must find nobody there */
 /* The others in a match. The game's UDP sockets are real ones of this PC; every port of another player is one here too (127.0.0.1), and what is
  * sent there goes to him through the server, which only lets it through within a match. */
 uint16_t l3_peer_port(uint64_t xuid, uint16_t port);    /* which one stands for that port of his. 0 = none left */

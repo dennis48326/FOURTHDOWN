@@ -238,6 +238,15 @@ Tdf& Tdf::map(const char* tag, const std::vector<std::pair<std::string, Tdf>>& v
   for (const auto& [k, x] : all) { text(k); b += x.b; b += '\0'; }
   return *this;
 }
+Tdf& Tdf::map(const char* tag, const std::map<int64_t, int64_t>& v) {
+  if (v.empty()) return *this;
+  head(tag, Field::Map);
+  b += char(Field::Number);
+  b += char(Field::Number);
+  integer(int64_t(v.size()));
+  for (const auto& [k, x] : v) { integer(k); integer(x); }
+  return *this;
+}
 
 Tdf& Tdf::field(const char* tag, const Field& v) {
   if (v.kind == Field::Nothing) return *this;
@@ -283,7 +292,7 @@ Tdf& Tdf::value(const Field& v) {
 
 namespace {
 enum { kAnswer = 1, kNews = 2, kError = 3 };
-enum { kAuthentication = 1, kGames = 4, kRooms = 21, kRedirector = 5, kStats = 7, kUtil = 9, kCensus = 10, kMessaging = 15, kReports = 28, kOptions = 2249, kTicker = 2262, kOnlinePass = 2268, kUserSessions = 0x7802 };
+enum { kAuthentication = 1, kGames = 4, kRooms = 21, kRedirector = 5, kStats = 7, kUtil = 9, kCensus = 10, kReports2010 = 12, kMessaging = 15, kReports = 28, kOptions = 2249, kTicker = 2262, kOnlinePass = 2268, kUserSessions = 0x7802 };
 constexpr uint16_t kNoSuchCommand = 0x4003;
 constexpr uint32_t kXbox = 4;                          // the kind of computer
 }
@@ -345,7 +354,7 @@ void Blaze::handle(const Ask& a) {
     case kTicker: return a.command == 2 ? answer(a, Tdf().num("MSGS", 0)) : a.command == 3 ? answer(a, {}) : unknown(a);
     case kOnlinePass: return a.command == 3 ? answer(a, {}) : unknown(a);
     case kStats: return stats(a);
-    case kReports: return reports(a);
+    case kReports: case kReports2010: return reports(a);
     case kMessaging: return letters(a);
     case kCensus:                                      // the counts in the menus: 1 he wants them, 2 no more
       if (a.command != 1 && a.command != 2) return unknown(a);
@@ -412,6 +421,19 @@ void Blaze::util(const Ask& a) {
       return answer(a, t);
     }
     case 2: return answer(a, t.num("STIM", now));      // are you there?
+    case 4: {                                          // texts by name, for what the game itself has no words for: [texts] in ea.txt
+      static const Kept none;
+      const auto& all = host_.config();
+      const auto i = all.find("texts");
+      const Kept& ours = i == all.end() ? none : i->second;
+      std::map<std::string, std::string> found;
+      for (const auto& [_, name] : a.q["LSID"].in) {
+        const auto k = ours.find(name.s);
+        if (k == ours.end()) host_.note("  (no text " + name.s + ")");
+        found[name.s] = k == ours.end() ? "" : k->second;
+      }
+      return answer(a, t.texts("SMAP", found));
+    }
     case 7: {                                          // hello
       const auto& all = host_.config();
       const auto i = all.find("BLAZE");
@@ -433,7 +455,11 @@ void Blaze::util(const Ask& a) {
     case 10: {                                         // what the game has kept here
       const Kept& k = host_.kept(xuid_);
       const auto i = k.find("set." + a.q["KEY"].s);
-      return answer(a, t.str("DATA", i == k.end() ? "" : i->second).str("KEY", a.q["KEY"].s));
+      std::string his = i == k.end() ? "" : i->second;
+      if (i == k.end())                                // [new player] in ea.txt: what it finds before it has kept any
+        if (const auto n = host_.config().find("new player"); n != host_.config().end())
+          if (const auto v = n->second.find(a.q["KEY"].s); v != n->second.end()) his = v->second;
+      return answer(a, t.str("DATA", his).str("KEY", a.q["KEY"].s));
     }
     case 11: {
       Kept& k = host_.kept(xuid_);
@@ -462,7 +488,7 @@ Tdf Blaze::extended() const {
   Tdf t;
   if (address_["ADDR"].kind == Field::Union) t.field("ADDR", address_["ADDR"]);
   else t.none_of("ADDR");
-  t.str("BPS", "").str("CTY", "").num("HWFG", 0);
+  t.str("BPS", "").str("CTY", "").map("DMAP", card()).num("HWFG", 0);
   if (address_["NQOS"].kind == Field::Struct) t.field("QDAT", address_["NQOS"]);
   else t.open("QDAT").num("DBPS", 0).num("NATT", 0).num("UBPS", 0).close();
   return t.num("UATT", 0);
@@ -509,6 +535,28 @@ void Blaze::user_sessions(const Ask& a) {
       answer(a, {});
       if (in_) tell_extended();                        // (his game waits for this after the sign-in; without it, it stops at the sign-out)
       return;
+    case 13: {                                         // his friends, by name (LTYP 1) or number: those who have played the game here
+      const bool named = a.q["LTYP"].n == 1;
+      std::set<std::string> names;
+      std::set<int64_t> numbers;
+      for (const auto& [_, who] : a.q["ULST"].in) named ? void(names.insert(who["NAME"].s)) : void(numbers.insert(who["ID"].n ? who["ID"].n : who["EXID"].n));
+      std::vector<Tdf> found;
+      std::set<uint64_t> had;
+      const auto one = [&](uint64_t xuid, const std::string& name) {
+        if (!(named ? names.count(name) : numbers.count(int64_t(xuid))) || !had.insert(xuid).second) return;
+        const auto here = host_.world().here.find(xuid);
+        const bool online = here != host_.world().here.end();
+        const int64_t x = int64_t(xuid);
+        Tdf t;
+        t.open("EDAT");
+        t.b += online ? here->second->extended().b : Blaze(host_, xuid, name).extended().b;
+        t.close().num("FLGS", online ? 1 : 0).open("USER").num("AID", x).num("ALOC", 0x656E5553).num("EXID", x).num("ID", x).str("NAME", name).num("ORIG", 0).close();
+        found.push_back(t);
+      };
+      for (const auto& [xuid, b] : host_.world().here) one(xuid, b->name_);        // (somebody new has nothing kept yet)
+      host_.everybody([&](uint64_t xuid, const std::string& name, const Kept&) { one(xuid, name); });
+      return answer(a, Tdf().list("ULST", found));
+    }
     default: return unknown(a);
   }
 }

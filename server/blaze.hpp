@@ -46,6 +46,7 @@ class Tdf {
   Tdf& words(const char* tag, const std::vector<std::string>& v);               // a list of texts
   Tdf& list(const char* tag, const std::vector<Tdf>& v);                        // a list of structs
   Tdf& map(const char* tag, const std::vector<std::pair<std::string, Tdf>>& v); // texts to structs
+  Tdf& map(const char* tag, const std::map<int64_t, int64_t>& v);               // numbers to numbers
   Tdf& field(const char* tag, const Field& v);                                  // one that was read
   Tdf& data(const char* tag, const std::string& v) { head(tag, Field::Blob).integer(int64_t(v.size())); b += v; return *this; }
   Tdf& type(const char* tag, int64_t a, int64_t c) { head(tag, Field::Type); integer(a); return integer(c); }
@@ -73,6 +74,7 @@ struct BlazeGame {                                    // a match, from the momen
   std::map<std::string, std::string> attrs;
   std::vector<int64_t> room;                          // players at most: public, private
   std::string session, nonce, uuid;                   // Xbox Live's
+  bool talk = false;                                  // no match, but the voice chat beside one
   std::vector<Player> players;                        // the first one is the host
   std::set<std::pair<uint64_t, uint64_t>> reach;      // whose game has a connection to whose
   Player* player(uint64_t xuid);
@@ -86,8 +88,10 @@ struct BlazeRoom {
   std::map<uint64_t, std::map<std::string, std::string>> members;
 };
 struct BlazeResult {                                  // who was in a match when it was played, and whose result has been counted
-  std::set<uint64_t> were, counted, left;             // left: before its end
+  std::set<uint64_t> were, counted, left, quit;       // left: before its end; quit: said so with a result of his own, and is about to leave
   bool ranked = false;                                // else nothing of it is counted
+  int64_t mode = 0;                                   // OSDK_gameMode: the kind of match, and the number of a report of 2010
+  uint64_t missed = 0, missing = 0;                   // a guest who lost his host, and that host: if he is gone from here too, the guest has won
 };
 struct BlazeWorld {
   std::map<uint64_t, Blaze*> here;                    // signed in to the maker's server, by player
@@ -161,7 +165,8 @@ class Blaze {
   void drop_out(BlazeGame& g, uint64_t xuid, int64_t why, int64_t more);
   void end_game(int64_t id, int64_t why);
   void played(const BlazeGame& g);
-  void left_match(int64_t number, uint64_t xuid);
+  bool left_match(int64_t number, uint64_t xuid);      // true: he has lost it by leaving
+  void won_match(int64_t number, uint64_t xuid);
   void to_all(const BlazeGame& g, uint16_t command, const Tdf& t);
   void leave_room(int64_t id);
   void to_room(const BlazeRoom& r, uint16_t command, const Tdf& t);
@@ -170,6 +175,7 @@ class Blaze {
   void counts(uint64_t now);
   Tdf session() const;
   Tdf extended() const;
+  std::map<int64_t, int64_t> card() const;                    // (blaze_stats.cpp)
   void tell_extended();
 
   BlazeHost& host_;

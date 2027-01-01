@@ -73,7 +73,11 @@ Tdf Blaze::about(const BlazeGame& g) const {
   t.num("MCAP", g.room[0] + g.room[1]).open("NQOS").num("DBPS", 0).num("NATT", 0).num("UBPS", 0).close();
   t.num("NRES", q["NRES"].n).num("NTOP", kMesh).str("PGID", q["PGID"].s).data("PGSR", q["PGSC"].s);
   who(t, "PHST");
-  t.num("PRES", g.presence).str("PSAS", "").num("QCAP", 0).num("SEED", g.seed).num("TCAP", 0);
+  t.num("PRES", g.presence).str("PSAS", "").num("QCAP", 0).num("SEED", g.seed);
+  // How many players a team has: a number for the later games, a list of them, one for each team, for those of 2010.
+  const auto rules = host_.config().find("matches");
+  if (rules != host_.config().end() && rules->second.count("teams")) t.numbers("TCAP", {});
+  else t.num("TCAP", 0);
   who(t, "THST");
   t.str("UUID", g.uuid).num("VOIP", g.voice).str("VSTR", q["VSTR"].s.empty() ? q["GVER"].s : q["VSTR"].s);
   return t.data("XNNC", g.nonce).data("XSES", g.session);
@@ -215,17 +219,25 @@ void Blaze::drop_out(BlazeGame& g, uint64_t xuid, int64_t why, int64_t more) {
   const auto i = std::find_if(g.players.begin(), g.players.end(), [&](const auto& p) { return p.xuid == xuid; });
   if (i == g.players.end()) return;
   const bool host = i == g.players.begin();
-  if (g.state == kInGame && g.players.size() > 1) left_match(g.report, xuid);
+  const bool lost = g.state == kInGame && g.players.size() > 1 && left_match(g.report, xuid);
   to_all(g, 40, Tdf().num("CNTX", more).num("GID", g.id).num("PID", int64_t(xuid)).num("REAS", why));
   g.players.erase(i);
+  if (lost && g.players.size() == 1) won_match(g.report, g.players[0].xuid);        // all the others have left
   for (auto r = g.reach.begin(); r != g.reach.end();) r = r->first == xuid || r->second == xuid ? g.reach.erase(r) : std::next(r);
   if (host || g.players.empty()) return end_game(g.id, 0);                            // (nobody else has Xbox Live's session)
   changed(g);
 }
+enum { kGameGone = 5 };                                                              // why somebody is out: there is no match any more
 void Blaze::end_game(int64_t id, int64_t why) {
   BlazeWorld& w = host_.world();
   const auto i = w.games.find(id);
   if (i == w.games.end()) return;
+  // First to each that he is out of it, as if he had left: only then does NHL 11 close its Xbox Live sessions, and without that its next match fails.
+  // ("[matches] removed = each" in ea.txt.)
+  const auto rules = host_.config().find("matches");
+  if (rules != host_.config().end() && rules->second.count("removed")) for (const auto& p : i->second.players)
+    if (const auto at = w.here.find(p.xuid); at != w.here.end())
+      at->second->tell(kGames, 40, Tdf().num("CNTX", 0).num("GID", id).num("PID", int64_t(p.xuid)).num("REAS", kGameGone));
   to_all(i->second, 16, Tdf().num("GID", id).num("REAS", why));
   const BlazeGame g = std::move(i->second);
   w.games.erase(i);
@@ -238,6 +250,7 @@ void Blaze::played(const BlazeGame& g) {
   auto& all = host_.world().results;
   while (all.size() > 500) all.erase(all.begin());
   all[g.report].ranked = (g.settings & kRanked) != 0;
+  if (const auto m = g.attrs.find("OSDK_gameMode"); m != g.attrs.end()) all[g.report].mode = std::strtoll(m->second.c_str(), nullptr, 10);
   for (const auto& p : g.players) all[g.report].were.insert(p.xuid);
 }
 
@@ -331,9 +344,14 @@ void Blaze::games(const Ask& a) {
         if (xuid_ == first || other == first) out.push_back(xuid_ == first ? other : xuid_);
         else if (!g.reach.count({xuid_, other})) out.push_back(g.player(xuid_) > g.player(other) ? xuid_ : other);     // two guests: the later one cannot come
       }
+      const uint64_t first = g.players[0].xuid;
       for (uint64_t who : out)
         if (w.games.count(id)) {
-          if (who == xuid_ && g.state == kInGame) w.results[g.report].left.insert(who), w.results[g.report].counted.insert(who);  // (his host is gone: not his fault)
+          if (who == xuid_ && g.state == kInGame) {                             // his host is gone: not his fault
+            BlazeResult& r = w.results[g.report];
+            if (g.players.size() == 2) r.missed = who, r.missing = first;
+            r.left.insert(who), r.counted.insert(who);
+          }
           drop_out(g, who, kLost, 0);
         }
       if (!w.games.count(id)) return;
@@ -372,7 +390,7 @@ const std::string& version(const Field& q) { return q["GVER"].s.empty() ? q["VST
 bool Blaze::fits(const BlazeGame& g) const {
   return !g.session.empty() && g.state == kPreGame && !g.players.empty() && !host_.strangers(g.players[0].xuid)
       && std::none_of(g.players.begin(), g.players.end(), [&](const auto& p) { return p.xuid == xuid_; })
-      && int64_t(g.players.size()) < g.room[0];
+      && std::count_if(g.players.begin(), g.players.end(), [](const auto& p) { return p.kind == 0; }) < g.room[0];   // (NHL 11: who made a session public sits in a private place)
 }
 void Blaze::look_for(const Ask& a) {
   if (!in_) return answer(a, {}, kNoGame);
@@ -423,7 +441,11 @@ void Blaze::counts(uint64_t now) {
   counted_ = now;
   BlazeWorld& w = host_.world();
   int64_t games = 0, playing = 0, looking = 0;
-  for (const auto& [id, g] : w.games) if (g.players.size() > 1 || !g.session.empty()) ++games, playing += int64_t(g.players.size());
+  for (const auto& [id, g] : w.games) {
+    if (g.talk || (g.players.size() < 2 && g.session.empty())) continue;
+    ++games;                                          // (also one that waits for players; those in it do not play yet)
+    if (g.state == kInGame) playing += int64_t(g.players.size());
+  }
   for (const auto& [xuid, b] : w.here) looking += b->search_.id != 0;
   const auto structure = [](int64_t kind, const Tdf& fields) {
     Tdf t;
@@ -461,6 +483,7 @@ void Blaze::run(uint64_t now) {
     if (const auto alone = rules->second.find("alone"); alone != rules->second.end() && alone->second == version(s.q)) {
       search_ = {};
       BlazeGame& g = new_game(s.q);
+      g.talk = true;
       enter(g, s.q, found(0));
       return;
     }
@@ -702,6 +725,13 @@ void Blaze::leave() {
   std::vector<int64_t> games, rooms;
   for (auto& [id, g] : w.games) if (g.player(xuid_)) games.push_back(id);
   for (auto& [id, r] : w.rooms) if (r.members.count(xuid_)) rooms.push_back(id);
-  for (int64_t id : games) if (const auto i = w.games.find(id); i != w.games.end()) drop_out(i->second, xuid_, kLost, 0);
+  for (int64_t id : games) if (const auto i = w.games.find(id); i != w.games.end()) {
+    if (const BlazeGame& g = i->second; g.state == kInGame && g.players.size() == 1)      // his guest has missed him already: it was he who went
+      if (const auto r = w.results.find(g.report); r != w.results.end() && r->second.missed && r->second.missing == xuid_ && left_match(g.report, xuid_)) {
+        r->second.counted.erase(r->second.missed);
+        won_match(g.report, r->second.missed);
+      }
+    drop_out(i->second, xuid_, kLost, 0);
+  }
   for (int64_t id : rooms) leave_room(id);
 }

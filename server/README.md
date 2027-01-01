@@ -53,7 +53,8 @@ A game says at the sign-in which one it is, by the number the Xbox gave it (the 
 not know are refused. It knows:
 
 - those in `server/games` here: a folder with a `game.txt` for each, built into the program. For now ESPN NFL 2K5 (`nfl2k5`),
-  ESPN NHL 2K5 (`nhl2k5`; no matches there yet), ESPN NBA 2K5 (`nba2k5`) and, for the Xbox 360, Tiger Woods PGA TOUR 14 (`tw14`).
+  ESPN NHL 2K5 (`nhl2k5`; no matches there yet), ESPN NBA 2K5 (`nba2k5`) and, for the Xbox 360, Tiger Woods PGA TOUR 14 (`tw14`)
+  and NHL 11 (`nhl11`).
 - those in `games` in the data folder, in the same form: `server_data/games/<any name>/game.txt`. That needs no new server, only a
   restart. One with the number of a built-in game takes its place.
 
@@ -88,10 +89,14 @@ rooms (`[rooms <view>]`) and what a match is when two who search do not care (`[
 
 Statistics and leaderboards are in `ea.txt` as well: which report of the game counts (`[report <name>]`), what is kept of it (`[stat <name>]`), the pages it
 is shown on (`[group <name>]`) and the leaderboards (`[boards]`, `[folder <name>]`, `[board <name>]`). The head of `blaze_stats.cpp` says what can be in each;
-Tiger Woods is the example. A change needs a restart, and counts for matches from then on.
+Tiger Woods is the example, and NHL 11 for a game of 2010. A change needs a restart, and counts for matches from then on.
+
+More in `ea.txt`, for NHL 11: `[texts]` (EA's texts by name), `[new player]` (settings of who has saved none), `[OSDK_ROSTER]` (the rosters' version), `[matches]`
+(`teams = list`: team sizes as a list; `removed = each`: when a match ends, each player hears that he is out of it himself; without that every later match failed),
+`[columns]` and `[card]` (leaderboard columns, and what is shown beside a player's name). The points and levels there are our own rules, EA's are not known.
 
 - Only ranked matches count, each once for a player, from what his own game reports. Who won comes from comparing the scores of all who stayed.
-- Who leaves a ranked match before its end has lost it, and it counts as not finished. If the player who opened the match is gone from one moment to the next, his guest has no loss.
+- Who leaves a ranked match before its end has lost it, and it counts as not finished; in the games of 2010 also when the other one's game tells of it first. If that leaves one player, he has won. The menus count matches and open lobbies as games, and as "in-game" those who play.
 - An invitation goes to a friend who is in the same game; accepted, it brings him into the match of the one who invites, whether it is private or not.
 
 The packets of such a match go through this server, unlike those of the first Xbox's games; at most 300 KB a second from each player.

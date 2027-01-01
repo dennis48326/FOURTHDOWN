@@ -4,16 +4,26 @@
 //   [report <name of the report>]      players = where in it the players are, by their numbers
 //                                      score = the value there that is highest for the winner
 //                                      own = where the sender's own values are; quit = the one that says that he left
+//                                      The games of 2010 send all values of all players as text, and a number for the name: there only score
+//                                      and quit are needed. Two more values are made of it, REPORT (that number) and AGAINST (the best score
+//                                      of the others)
 //   [stat <name>]                      label = what the game calls it (20 letters)
-//                                      of = count | won | lost | tied | quit | sum F | max F | min F | share A B | mean A B
+//                                      of = count | won | lost | tied | quit | sum F | max F | min F | share A B | mean A B |
+//                                           points A n B m ... | level A n
 //                                      when = F V: only matches in which field F is V            as = par | tenth
-//   [group <name>]                     label = ..., stats = the names, in their order
+//   [group <name>]                     label = ..., stats = the names, in their order; style = how the game shows it, where it asks for that
 //   [boards]                           names = the folders of leaderboards, in their order
 //   [folder <name>]                    label = ..., names = the leaderboards in it. Tiger Woods needs one place more between the two. One chooses with up
 //                                      and down, the folder while LT is held, the leaderboard while RT is
 //   [board <name>]                     label = ..., by = <stat> or -<stat> (the lowest first), stats = its columns, least = <stat> <number>
 //
-// F is one of the player's own values. A and B are other statistics: share is A of B in percent, mean is A divided by B.
+//   [columns]                          the META of a leaderboard's columns, where the game wants another one than Tiger Woods: rank, name, stat and
+//                                      hidden (of the statistics that all boards have for the game's card of a player: card = their names).
+//                                      In the last two % is the statistic's own number, its property = ...
+//   [card]                             what the game shows of a player beside his name, <its number> = <stat> or = rank <board>
+//
+// F is one of the player's own values. A and B are other statistics: share is A of B in percent, mean is A divided by B, points is n for each
+// A and m for each B, level is 1 and one more for every n of A, at most 99.
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -23,7 +33,7 @@
 #include "blaze.hpp"
 
 namespace {
-enum { kStats = 7, kReports = 28 };
+enum { kStats = 7, kReports2010 = 12, kReports = 28 };
 constexpr uint16_t kNoSuchCommand = 0x4003, kNoSuchBoard = 2, kNotHis = 1;
 constexpr int64_t kMost = 10000000;                     // more than this is no result of anything
 constexpr const char* kNoScope = "No_Scope_Defined";    // the game looks for its values under this
@@ -53,6 +63,17 @@ bool has(const Config& c, const Kept& his, const std::string& stat, double& v, i
     v = of[0] == "share" ? 100 * a / b : a / b;
     return true;
   }
+  if (of.size() > 2 && (of[0] == "points" || of[0] == "level")) {
+    v = 0;
+    for (size_t i = 1; i + 1 < of.size() && depth <= 3; i += 2) {
+      double a = 0;
+      const double n = std::atof(of[i + 1].c_str());
+      has(c, his, of[i], a, depth + 1);
+      v += of[0] == "points" ? a * n : n > 0 ? std::floor(a / n) : 0;
+    }
+    if (of[0] == "level") v = std::clamp(v + 1, 1.0, 99.0);
+    return true;
+  }
   const auto i = his.find("stat." + stat);
   if (i == his.end()) return false;
   v = double(std::strtoll(i->second.c_str(), nullptr, 10));
@@ -79,12 +100,26 @@ Tdf column(const std::string& name, const std::string& label, const char* kind, 
   return Tdf().str("CATG", "online").str("DFLT", "").num("DRVD", 0).str("FRMT", "%s").str("KIND", kind).str("LDSC", label)
               .str("META", meta).str("NAME", name).str("SDSC", label).num("TYPE", 2);
 }
-std::vector<Tdf> columns(const Config& c, const std::string& names) {
+std::string meta(const Config& c, const std::string& which, const char* otherwise, const std::string& property = "") {
+  std::string m = value(section(c, "columns"), which);
+  if (m.empty()) return otherwise;
+  if (const size_t at = m.find('%'); at != std::string::npos) m.replace(at, 1, property.empty() ? "0" : property);
+  return m;
+}
+std::vector<Tdf> columns(const Config& c, const std::string& names, const std::string& which = "stat") {
   std::vector<Tdf> all;
   for (const auto& name : words_of(names)) {
-    const std::string label = value(section(c, "stat " + name), "label").substr(0, 20);
-    all.push_back(column(name, label, "~num", "CENTERED|0|0|0|0|0|1"));
+    const Kept* s = section(c, "stat " + name);
+    const std::string label = value(s, "label").substr(0, 20);
+    all.push_back(column(name, label, "~num", meta(c, which, "CENTERED|0|0|0|0|0|1", value(s, "property")).c_str()));
   }
+  return all;
+}
+
+// What a board has besides for the game's card of a player: what is not among its own columns
+std::vector<std::string> hidden(const Config& c, const std::vector<std::string>& shown) {
+  std::vector<std::string> all;
+  for (auto& s : words_of(value(section(c, "columns"), "card"))) if (std::find(shown.begin(), shown.end(), s) == shown.end()) all.push_back(s);
   return all;
 }
 
@@ -110,13 +145,30 @@ std::vector<Row> rows(BlazeHost& host, const std::string& board) {
 }
 }
 
+std::map<int64_t, int64_t> Blaze::card() const {
+  const Config& c = host_.config();
+  const Kept* what = section(c, "card");
+  const Kept* his = what ? host_.kept_of(xuid_) : nullptr;
+  std::map<int64_t, int64_t> all;
+  if (!his) return all;
+  for (const auto& [number, of] : *what) {
+    const auto w = words_of(of);
+    double v = 0;
+    if (w.size() == 1) has(c, *his, w[0], v);
+    else if (w.size() == 2) for (const Row& r : rows(host_, w[1])) if (r.xuid == xuid_) v = double(r.rank);
+    all[int64_t(kStats) << 16 | (std::strtoll(number.c_str(), nullptr, 10) & 0xFFFF)] = int64_t(v);
+  }
+  return all;
+}
+
 void Blaze::stats(const Ask& a) {
   const Config& c = host_.config();
   const Field& q = a.q;
   const auto board = [&] { return section(c, "board " + q["NAME"].s) ? q["NAME"].s : std::string(); };
   const auto send = [&](const std::vector<Row>& all) {
     std::vector<Tdf> list;
-    const auto stats = words_of(value(section(c, "board " + board()), "stats"));
+    auto stats = words_of(value(section(c, "board " + board()), "stats"));
+    for (auto& s : hidden(c, stats)) stats.push_back(s);
     for (const Row& r : all) {
       std::vector<std::string> values{std::to_string(r.rank), r.name};      // (as in the columns of case 10)
       for (const auto& s : stats) values.push_back(shown(c, *r.his, s));
@@ -128,13 +180,13 @@ void Blaze::stats(const Ask& a) {
     case 3: {                                           // the groups of statistics
       std::vector<Tdf> all;
       for (const auto& [name, its] : c)
-        if (!name.compare(0, 6, "group ")) all.push_back(Tdf().str("DESC", value(&its, "label")).str("META", "").str("NAME", name.substr(6)));
+        if (!name.compare(0, 6, "group ")) all.push_back(Tdf().str("DESC", value(&its, "label")).str("META", value(&its, "style")).str("NAME", name.substr(6)));
       return answer(a, Tdf().list("GRPS", all));
     }
     case 4: {                                           // one of them: its columns
       const Kept* g = section(c, "group " + q["NAME"].s);
       if (!g) return answer(a, {}, kNoSuchBoard);
-      return answer(a, Tdf().str("CNAM", "online").str("DESC", value(g, "label")).type("ETYP", 0x7802, 1).str("META", "").str("NAME", q["NAME"].s)
+      return answer(a, Tdf().str("CNAM", "online").str("DESC", value(g, "label")).type("ETYP", 0x7802, 1).str("META", value(g, "style")).str("NAME", q["NAME"].s)
                            .list("STAT", columns(c, value(g, "stats"))));
     }
     case 5: case 16: {                                  // players' values in it. 16: in a message of their own afterwards
@@ -182,8 +234,10 @@ void Blaze::stats(const Ask& a) {
       if (!b) return answer(a, {}, kNoSuchBoard);
       const std::string by = value(b, "by");
       const bool lowest = !by.empty() && by[0] == '-';
-      std::vector<Tdf> all{column("RANK", "Rank", "~rnk", "CENTERED|0|0|1|0|0|0"), column("NAME", "Player", "~nam", "LEFT|0|0|0|0|0|1")};
+      std::vector<Tdf> all{column("RANK", "Rank", "~rnk", meta(c, "rank", "CENTERED|0|0|1|0|0|0").c_str()),
+                           column("NAME", "Player", "~nam", meta(c, "name", "LEFT|0|0|0|0|0|1").c_str())};
       for (Tdf& one : columns(c, value(b, "stats"))) all.push_back(std::move(one));
+      for (const auto& s : hidden(c, words_of(value(b, "stats")))) all.push_back(std::move(columns(c, s, "hidden")[0]));
       // META: F = in the order of the friends, whose board it is (a player's), the column of the names, of the ranks
       return answer(a, Tdf().num("ASCD", lowest).str("BNAM", name).str("DESC", value(b, "label")).type("ETYP", 0x7802, 1).num("LBSZ", 1000)
                            .list("LIST", all).str("META", "0|M|1|0").str("NAME", name.substr(0, 20)).str("SNAM", lowest ? by.substr(1) : by));
@@ -219,7 +273,7 @@ void Blaze::stats(const Ask& a) {
 
 // ---- Results -------------------------------------------------------------------------------------------------
 // Everybody's game sends the scores of all, and the rest only of the one who plays there. So each player's own counts for him, once, if
-// he was in the match. Who leaves a running match without one has lost.
+// he was in the match. Who leaves a running match without one has lost, and if only one player is left then, he has won.
 
 namespace {
 struct Result { std::string how; bool quit; const Field* own; };         // how: won, lost, tied, or nothing for who played alone
@@ -252,7 +306,8 @@ void count(const Config& c, Kept& his, const Result& r) {
 }
 
 void Blaze::reports(const Ask& a) {
-  const Field& report = a.q["RPRT"];
+  const bool of_2010 = a.component == kReports2010;
+  const Field& report = of_2010 ? a.q : a.q["RPRT"];
   if (a.command != 1 && a.command != 2 && a.command != 101) return unknown(a);
   if (a.command == 2) return answer(a, {});             // between the holes, and of a round alone: is kept by his own game
   BlazeWorld& w = host_.world();
@@ -261,30 +316,68 @@ void Blaze::reports(const Ask& a) {
   if (match == w.results.end() || !match->second.were.count(xuid_)) return answer(a, {}, kNotHis);
   answer(a, {});
   const Config& c = host_.config();
-  const Kept* how = section(c, "report " + report["GTYP"].s);
+  const Kept* how = section(c, "report " + (of_2010 ? std::to_string(report["GTYP"].n) : report["GTYP"].s));
+  Field told;                                           // of 2010: his values, as numbers
+  if (of_2010) {
+    const auto number_of = [](const std::string& s) { Field f; f.kind = Field::Number; f.n = std::strtoll(s.c_str(), nullptr, 10); return f; };
+    for (const auto& [name, v] : report["RPRT." + std::to_string(xuid_) + ".RPRT"].in)
+      if (v.s.find_first_not_of("-0123456789") == std::string::npos && !v.s.empty() && v.s.size() < 12) told.in.emplace_back(name, number_of(v.s));
+    told.in.emplace_back("REPORT", report["GTYP"]);
+    int64_t against = -kMost;
+    for (const auto& [who, p] : report["RPRT"].in)
+      if (who != std::to_string(xuid_)) against = std::max(against, number_of(p["RPRT." + value(how, "score")].s).n);
+    if (against != -kMost) told.in.emplace_back("AGAINST", number_of(std::to_string(against)));
+  }
   if (how && match->second.ranked && match->second.counted.insert(xuid_).second) {
-    Result r{"", false, &a.q[value(how, "own")]};
+    Result r{"", false, of_2010 ? &told : &a.q[value(how, "own")]};
     r.quit = !value(how, "quit").empty() && (*r.own)[value(how, "quit")].n != 0;
+    if (r.quit) match->second.quit.insert(xuid_), match->second.left.insert(xuid_);
+    // Of 2010: he says who else has quit. That one has lost now: often he hears that there is no match any more before he has said it
+    // himself, and then his game takes the other for gone, and says that he has won.
+    if (of_2010 && !r.quit && !value(how, "quit").empty())
+      for (const auto& [who, p] : report["RPRT"].in)
+        if (const uint64_t xuid = std::strtoull(who.c_str(), nullptr, 10); xuid != xuid_ && std::strtoll(p["RPRT." + value(how, "quit")].s.c_str(), nullptr, 10))
+          left_match(number, xuid);
     const std::string score = value(how, "score");
     int64_t his = 0, best = -kMost;                     // best: of the others who stayed to the end
     int others = 0;
-    for (const auto& [who, p] : report[value(how, "players")].in) {
+    for (const auto& [who, p] : report[of_2010 ? "RPRT" : value(how, "players")].in) {
       const uint64_t xuid = std::strtoull(who.c_str(), nullptr, 10);
-      if (xuid == xuid_) his = p[score].n;
-      else if (match->second.were.count(xuid) && !match->second.left.count(xuid)) { ++others; best = std::max(best, p[score].n); }
+      const int64_t v = of_2010 ? std::strtoll(p["RPRT." + score].s.c_str(), nullptr, 10) : p[score].n;
+      if (xuid == xuid_) his = v;
+      else if (match->second.were.count(xuid) && !match->second.left.count(xuid)) { ++others; best = std::max(best, v); }
     }
     if (match->second.were.size() > 1) r.how = r.quit ? "lost" : !others || his > best ? "won" : his == best ? "tied" : "lost";
     if (Kept* kept = host_.kept_of(xuid_)) { count(c, *kept, r); host_.changed(xuid_); }
     host_.tell("result of match " + std::to_string(number) + ": " + (r.how.empty() ? "alone" : r.how) + (r.quit ? ", left it" : "") + ", " + std::to_string(his));
   }
+  if (section(c, "card") && in_) tell_extended();        // his card has changed
+  if (of_2010) return tell(kReports2010, 114, Tdf().num("EROR", 0).num("FNL", 1).num("GRID", number));
   tell(kReports, 114, Tdf().num("EROR", 0).num("FNL", 1).num("GHID", number).num("GRID", number));
 }
 
-void Blaze::left_match(int64_t number, uint64_t xuid) {
+// What is known of a match without a result: its kind
+static Field only_kind(int64_t mode) {
+  Field f, n;
+  f.kind = Field::Struct;
+  n.kind = Field::Number;
+  n.n = mode;
+  f.in.emplace_back("REPORT", n);
+  return f;
+}
+bool Blaze::left_match(int64_t number, uint64_t xuid) {
   const auto match = host_.world().results.find(number);
-  if (match == host_.world().results.end() || !match->second.ranked || match->second.were.size() < 2 || !match->second.were.count(xuid)) return;
-  if (!match->second.counted.insert(xuid).second) return;
+  if (match == host_.world().results.end() || !match->second.ranked || match->second.were.size() < 2 || !match->second.were.count(xuid)) return false;
+  if (match->second.quit.count(xuid)) return true;      // (counted with what his game said)
+  if (!match->second.counted.insert(xuid).second) return false;
   match->second.left.insert(xuid);
-  if (Kept* kept = host_.kept_of(xuid)) { count(host_.config(), *kept, {"lost", true, nullptr}); host_.changed(xuid); }
+  if (Kept* kept = host_.kept_of(xuid)) { const Field kind = only_kind(match->second.mode); count(host_.config(), *kept, {"lost", true, &kind}); host_.changed(xuid); }
   host_.tell("match " + std::to_string(number) + ": " + std::to_string(xuid) + " left it, and has lost");
+  return true;
+}
+void Blaze::won_match(int64_t number, uint64_t xuid) {
+  const auto match = host_.world().results.find(number);
+  if (match == host_.world().results.end() || !match->second.ranked || !match->second.were.count(xuid) || !match->second.counted.insert(xuid).second) return;
+  if (Kept* kept = host_.kept_of(xuid)) { const Field kind = only_kind(match->second.mode); count(host_.config(), *kept, {"won", false, &kind}); host_.changed(xuid); }
+  host_.tell("match " + std::to_string(number) + ": only " + std::to_string(xuid) + " is left, and has won");
 }

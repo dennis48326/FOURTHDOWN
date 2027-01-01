@@ -1,0 +1,341 @@
+# NHL 11: what EA's server told the game (../../blaze.hpp).
+
+# The ticker at the bottom of the screen: what is in it
+[options O_SG_TCKR]
+O_TKfriend = 0
+O_TKsport = 0
+O_TKfilter = 0
+O_TF_CLUBS = 0
+O_TF_TWITTER = 0
+O_TF_GAMES = 0
+O_TF_MLB = 0
+O_TF_NHL = 0
+O_TF_GOLF = 0
+O_TF_NFL = 0
+O_TF_NCAAFBAL = 0
+O_TF_AFL = 0
+O_TF_NBA = 0
+O_TF_NCAABBAL = 0
+O_TF_NASCAR = 0
+O_TF_BUSCH = 0
+O_TF_TRUCK = 0
+O_TF_IRL = 0
+O_TF_F1 = 0
+O_TF_NHRA = 0
+O_TF_F_EN_FAC = 0
+O_TF_F_EN_LOW = 0
+O_TF_F_ENGLAN = 0
+O_TF_F_SCOTLA = 0
+O_TF_F_ITALY = 0
+O_TF_F_SPAIN = 0
+O_TF_F_MLS = 0
+O_TF_F_GERMAN = 0
+O_TF_F_MEXICO = 0
+O_TF_F_HOLLAN = 0
+O_TF_F_FRANCE = 0
+O_TF_UEFA_CUP = 0
+O_TF_UEFA_CHA = 0
+O_TF_F_FRIEND = 0
+O_TF_F_CONFED = 0
+O_TF_F_WORLDC = 0
+O_TF_F_CONMEB = 0
+O_TF_F_CONCAC = 0
+O_TF_F_EN_WOR = 0
+O_TF_F_SAMERI = 0
+O_TF_F_SC_LOW = 0
+O_TF_F_AUSTRA = 0
+O_TF_N_GOLF = 0
+O_TF_N_MLB = 0
+O_TF_N_NBA = 0
+O_TF_N_NBBALL = 0
+O_TF_N_NFBALL = 0
+O_TF_N_NFL = 0
+O_TF_N_NHL = 0
+O_TF_N_AUTO = 0
+O_TF_N_FIFA = 0
+O_TF_N_GEN = 0
+
+[options O_SG_USER]
+O_SPAMEA = 0
+O_SPAMPART = 0
+O_FWD_EMAIL = ""
+
+[views O_SG_USER]
+UACCT = O_SPAMEA O_SPAMPART O_FWD_EMAIL
+UGEN = O_FWD_EMAIL
+ULCKR =
+
+# Quick messages of the lobby's chat (X)
+[options O_SG_QMSG]
+O_QMSG0 = "Hello!"
+O_QMSG1 = "Anyone up for a game?"
+O_QMSG2 = "Good luck!"
+O_QMSG3 = "Nice shot!"
+O_QMSG4 = "Good game!"
+O_QMSG5 = "One more?"
+O_QMSG6 = "Be right back"
+O_QMSG7 = "Thanks for playing"
+O_QMSG8 = "See you later!"
+
+[options O_SG_SYSS]
+O_OP_DND = 0
+
+# The lobby: rooms to meet in. They are always there; players can open more
+[rooms Public Rooms]
+Lobby = Center Ice, The Bench, The Press Box
+
+# What the game finds of a player who is new here. "1" and it takes him for one whose EA account it has to ask for.
+[new player]
+FirstTimeFlag = 0
+
+# The rosters a match is played with: the version of those on the disc, for there are no others to download.
+# The game makes it out of the tables themselves; its log has it ("rosters: version ...").
+[OSDK_ROSTER]
+CRC = 1LuRFj2GcFxx3Cn22f1PWbzP0TMay41dzeTg4HOr3l1FcL9G1wWM3J
+
+# How a match is told to the game: team sizes as a list
+[matches]
+teams = list
+# When a match ends because its host left, the others hear that they are out of it, too: else the game keeps its Xbox Live sessions open,
+# and every later match fails ("The EA servers are not available at this time").
+removed = each
+
+# Results of ranked online matches: statistics and leaderboards (../../blaze_stats.cpp). Report 1 is Online Versus Play.
+[report 1]
+score = SCORE
+quit = QUIT
+[report 2]
+score = SCORE
+quit = QUIT
+
+[stat GAMES]
+label = Games Played
+of = count
+when = REPORT 1
+[stat WINS]
+label = Wins
+of = won
+when = REPORT 1
+property = 5
+[stat LOSSES]
+label = Losses
+of = lost
+when = REPORT 1
+property = 6
+[stat TIES]
+label = Ties
+of = tied
+when = REPORT 1
+property = 7
+[stat WINPCT]
+label = Win %
+of = share WINS GAMES
+[stat QUITS]
+label = Games Not Finished
+of = quit
+when = REPORT 1
+property = 8
+[stat GF]
+label = Goals For
+of = sum SCORE
+when = REPORT 1
+[stat GA]
+label = Goals Against
+of = sum AGAINST
+when = REPORT 1
+[stat GAMEGOALS]
+label = Goals per Game
+of = mean GF GAMES
+[stat MOSTGOALS]
+label = Most Goals in a Game
+of = max SCORE
+when = REPORT 1
+[stat SHOTS]
+label = Shots
+of = sum SHOTS
+when = REPORT 1
+[stat SHOTPCT]
+label = Shooting %
+of = share GF SHOTS
+[stat HITS]
+label = Hits
+of = sum HITS
+when = REPORT 1
+[stat GAMEHITS]
+label = Hits per Game
+of = mean HITS GAMES
+[stat BLOCKS]
+label = Blocked Shots
+of = sum BLKSHOT
+when = REPORT 1
+[stat FACEOFFS]
+label = Faceoffs Won
+of = sum FACEOFF
+when = REPORT 1
+[stat PASSES]
+label = Passes Completed
+of = sum PASSCOMP
+when = REPORT 1
+[stat PASSTRIES]
+label = Passes Tried
+of = sum PASSCHANCE
+when = REPORT 1
+[stat PASSPCT]
+label = Passing %
+of = share PASSES PASSTRIES
+[stat PPG]
+label = Power Play Goals
+of = sum PPG
+when = REPORT 1
+[stat PPO]
+label = Power Plays
+of = sum PPO
+when = REPORT 1
+[stat PPPCT]
+label = Power Play %
+of = share PPG PPO
+[stat SHG]
+label = Shorthanded Goals
+of = sum SHG
+when = REPORT 1
+[stat BREAKAWAYS]
+label = Breakaway Goals
+of = sum BKGOAL
+when = REPORT 1
+[stat ONETIMERS]
+label = One-Timer Goals
+of = sum ONETGOAL
+when = REPORT 1
+[stat SOGAMES]
+label = Shootouts
+of = count
+when = REPORT 2
+[stat SOWINS]
+label = Shootout Wins
+of = won
+when = REPORT 2
+[stat SOLOSSES]
+label = Shootout Losses
+of = lost
+when = REPORT 2
+[stat SOQUITS]
+label = Shootouts Left
+of = quit
+when = REPORT 2
+[stat SOWINPCT]
+label = Win %
+of = share SOWINS SOGAMES
+[stat SOGF]
+label = Goals For
+of = sum SCORE
+when = REPORT 2
+[stat SOGA]
+label = Goals Against
+of = sum AGAINST
+when = REPORT 2
+[stat SOSHOTS]
+label = Shots
+of = sum SHOTS
+when = REPORT 2
+[stat SOSHOTPCT]
+label = Shooting %
+of = share SOGF SOSHOTS
+
+# What EA's server counted for these two is not known. Here: two points for a win and one for a tie, and a level for every two points
+[stat POINTS]
+label = Ranking Points
+of = points WINS 2 TIES 1
+property = 3
+[stat LEVEL]
+label = Skill Level
+of = level POINTS 2
+property = 4
+
+# The game's own numbers. Beside a player's name:
+[card]
+2 = WINS
+3 = LOSSES
+12 = TIES
+8 = rank LB_POINTS
+11 = LEVEL
+
+# and in the leaderboards (where the text stands, how wide, -, -, hidden, property, 1 = the highest is the best)
+[columns]
+rank = CENTERED|70|0|1|0|1|0
+name = LEFT|315|0|0|0|2|1
+stat = CENTERED|110|0|0|0|%|1
+hidden = CENTERED|0|0|0|1|%|1
+card = POINTS LEVEL WINS LOSSES TIES QUITS
+
+[group playerstats]
+label = Online Versus Play
+style = ONLINE_STATBOOK
+stats = POINTS GAMES WINS LOSSES TIES WINPCT QUITS GF GA GAMEGOALS MOSTGOALS SHOTS SHOTPCT HITS GAMEHITS BLOCKS FACEOFFS PASSES PASSPCT PPG PPO PPPCT SHG BREAKAWAYS ONETIMERS
+
+[group shootout]
+label = Online Shootout
+style = ONLINE_STATBOOK
+stats = SOGAMES SOWINS SOLOSSES SOWINPCT SOQUITS SOGF SOGA SOSHOTS SOSHOTPCT
+
+[boards]
+names = VERSUS SHOOTOUT SKILLS
+
+[folder VERSUS]
+label = Versus
+names = LB_POINTS LB_WINS LB_WINPCT LB_GOALS
+
+[folder SHOOTOUT]
+label = Shootout
+names = LB_SOWINS LB_SOWINPCT LB_SOSHOTPCT
+
+[folder SKILLS]
+label = Skills
+names = LB_HITS LB_SHOTPCT LB_PPPCT
+
+[board LB_POINTS]
+label = Ranking
+by = POINTS
+stats = POINTS WINS LOSSES TIES GAMES
+[board LB_WINS]
+label = Wins
+by = WINS
+stats = WINS LOSSES TIES WINPCT GAMES
+[board LB_WINPCT]
+label = Win %
+by = WINPCT
+stats = WINPCT WINS GAMES
+least = GAMES 5
+[board LB_GOALS]
+label = Goals per Game
+by = GAMEGOALS
+stats = GAMEGOALS GF GA GAMES
+least = GAMES 5
+[board LB_HITS]
+label = Hits per Game
+by = GAMEHITS
+stats = GAMEHITS HITS GAMES
+least = GAMES 5
+[board LB_SHOTPCT]
+label = Shooting %
+by = SHOTPCT
+stats = SHOTPCT GF SHOTS GAMES
+least = GAMES 5
+[board LB_PPPCT]
+label = Power Play %
+by = PPPCT
+stats = PPPCT PPG PPO GAMES
+least = PPO 10
+[board LB_SOWINS]
+label = Shootout Wins
+by = SOWINS
+stats = SOWINS SOLOSSES SOWINPCT SOGAMES
+[board LB_SOWINPCT]
+label = Shootout Win %
+by = SOWINPCT
+stats = SOWINPCT SOWINS SOGAMES
+least = SOGAMES 5
+[board LB_SOSHOTPCT]
+label = Shootout Shooting %
+by = SOSHOTPCT
+stats = SOSHOTPCT SOGF SOSHOTS SOGAMES
+least = SOGAMES 5

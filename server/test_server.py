@@ -16,6 +16,7 @@ LV_OK = 0
 HEAD = struct.Struct('<IIIIIB')
 PORT, PORT360 = 32177, 32277
 TW14 = 0x454109A9
+NHL11 = 0x454108FD
 
 
 def mac(key, *parts):
@@ -283,6 +284,7 @@ def main():
     xbox360(program)
     matches(program)
     results(program)
+    nhl11(program)
     discord(program)
     shutil.rmtree(data, ignore_errors=True)
     print('%d failed' % failed if failed else 'everything passed')
@@ -987,9 +989,9 @@ def untdf(b):
 
 
 class Game:
-    """A copy of Tiger Woods with its connection to EA's server."""
-    def __init__(self, name, secret=None):
-        self.p = Player(name, port=PORT360, title=TW14, **({'secret': secret} if secret else {}))
+    """A copy of Tiger Woods (or another game of EA's) with its connection to EA's server."""
+    def __init__(self, name, secret=None, title=None):
+        self.p = Player(name, port=PORT360, title=title or TW14, **({'secret': secret} if secret else {}))
         assert self.p.login(), self.p.why
         self.id, self.got, self.news, self.answers, self.asked = self.p.xuid, b'', [], {}, 0
         self.p.say(WIRE, bytes([1, 1]) + b'blaze.ea.com:10041')
@@ -1181,7 +1183,14 @@ def matches(program):
         ann.ask(10, 1)
         r = ann.told(10, 1, 4)
         r = r and [x['TDF'][1] for x in r['TDFL']]
-        check('EA: how many there are', r and r[0]['LSN'] == 3 and r[0]['MMSN'] == 0 and r[1]['CPCM'] == {0: 3}, r)
+        check('EA: how many there are; not the voice chats, and nobody plays in a lobby', r and r[0]['LSN'] == 3 and r[0]['MMSN'] == 0 and r[1]['CPCM'] == {0: 3} and (r[0]['AGN'], r[0]['JPN']) == (1, 0), r)
+        host.ask(4, 3, ('GID', g['GID']), ('GSTA', 131))
+        r = ann.told(10, 1, 8, lambda b: b['TDFL'][0]['TDF'][1]['JPN'] == 2)
+        check('EA: two play', r and r['TDFL'][0]['TDF'][1]['AGN'] == 1, r)
+        guest.ask(4, 11, ('GID', g['GID']), ('PID', guest.id), ('REAS', 6))
+        host.ask(4, 11, ('GID', g['GID']), ('PID', host.id), ('REAS', 6))
+        r = ann.told(10, 1, 8, lambda b: b['TDFL'][0]['TDF'][1]['JPN'] == 0)
+        check('EA: and no more', r and r['TDFL'][0]['TDF'][1]['AGN'] == 0, r)
         ann.look(**dict(any_, course='30'))
         r = ann.told(10, 1, 8, lambda b: b['TDFL'][0]['TDF'][1]['MMSN'] == 1)
         check('EA: again when it changes', r is not None)
@@ -1251,8 +1260,40 @@ def results(program):
         game = match(ann, ben)
         ann.ask(4, 29, ('GID', game), ('TARG', ([('PID', ben.id), ('STAT', 0)],)))
         ann.ask(4, 11, ('GID', game), ('PID', ann.id), ('REAS', 6))
-        check('results: a guest who is gone has lost', own(ann) == a and own(ben)['QUITS'] == '2', (own(ann), own(ben)))
-        b = own(ben)
+        a2 = own(ann)
+        check('results: a guest who is gone has lost, and the host has won', own(ben)['QUITS'] == '2' and (int(a2['WINS']), int(a2['ROUNDS']), a2['QUITS'], a2['BEST9']) == (int(a['WINS']) + 1, int(a['ROUNDS']) + 1, a['QUITS'], a['BEST9']), (a, a2, own(ben)))
+        game, b2 = match(ann, ben), own(ben)
+        report(ben, game, {ann: 500, ben: 500}, HOLS=0, STRK=0, QUIT=1)                 # as the pause menu's Quit does it
+        ben.ask(4, 11, ('GID', game), ('PID', ben.id), ('REAS', 6))
+        ann.ask(4, 11, ('GID', game), ('PID', ann.id), ('REAS', 6))
+        a3, b3 = own(ann), own(ben)
+        check('results: the same for who quits in the menu', int(a3['WINS']) == int(a2['WINS']) + 1 and a3['LOSSES'] == a2['LOSSES'] and (int(b3['LOSSES']), int(b3['QUITS']), int(b3['ROUNDS'])) == (int(b2['LOSSES']) + 1, int(b2['QUITS']) + 1, int(b2['ROUNDS']) + 1), (a2, a3, b2, b3))
+        game = match(ann, ben, cat)
+        report(ben, game, {ann: 480, ben: 500, cat: 470}, HOLS=1, STRK=5, QUIT=1)
+        ben.ask(4, 11, ('GID', game), ('PID', ben.id), ('REAS', 6))
+        report(ann, game, {ann: 455, ben: 500, cat: 450}, HOLS=9, STRK=45)
+        a4 = own(ann)
+        check('results: the score of who has quit does not count against the others', int(a4['WINS']) == int(a3['WINS']) + 1, (a3, a4))
+        report(cat, game, {ann: 455, ben: 500, cat: 450}, HOLS=9, STRK=50)
+        ann.ask(4, 11, ('GID', game), ('PID', ann.id), ('REAS', 6))
+        a2 = own(ann)
+        check('results: nobody wins twice', a2 == a4, (a4, a2))
+        game, b = match(ann, ben), own(ben)
+        ann.ask(4, 11, ('GID', game), ('PID', ann.id), ('REAS', 6))
+        b2, a3 = own(ben), own(ann)
+        check('results: a host who leaves has lost, and his guest has won', int(b2['WINS']) == int(b['WINS']) + 1 and int(a3['LOSSES']) == int(a2['LOSSES']) + 1 and a3['WINS'] == a2['WINS'], (b, b2, a3))
+        dan = Game('Dan')
+        game = match(dan, ben)
+        ben.ask(4, 29, ('GID', game), ('TARG', ([('PID', dan.id), ('STAT', 0)],)))
+        check('results: the host cannot be reached: nothing yet', own(ben) == b2, own(ben))
+        dan.p.s.close()                         # his PC is off
+        for _ in range(60):
+            own(ann), own(cat)                  # (still there)
+            if own(ben) != b2: break
+            time.sleep(1)
+        b3 = own(ben)
+        check('results: he is gone from here too: his guest has won', int(b3['WINS']) == int(b2['WINS']) + 1 and b3['QUITS'] == b2['QUITS'] and b3['LOSSES'] == b2['LOSSES'], (b2, b3))
+        a, b = own(ann), own(ben)
         game = match(ann, ben, ranked=False)
         ann.news.clear()
         e = report(ann, game, {ann: 460, ben: 457}, HOLS=9, STRK=20)
@@ -1275,7 +1316,106 @@ def results(program):
         stop(server)
         server = start(program, data)
         ann = Game('Ann', ann.p.secret)
-        check('results: still there after a restart', own(ann)['WINS'] == '1' and own(ann)['ROUNDS'] == '2', own(ann))
+        check('results: still there after a restart', own(ann) == a, (a, own(ann)))
+    finally:
+        if server.poll() is None:
+            stop(server)
+        shutil.rmtree(data, ignore_errors=True)
+
+
+def nhl11(program):
+    """What is different in a game of 2010: team sizes as a list, results as text."""
+    data = tempfile.mkdtemp(prefix='fourthdown-test-')
+    server = start(program, data)
+
+    def report(who, number, kind=1, **scores):
+        all = {str(p.id): dict(his, SCORE=str(his['SCORE']), NAME=p.p.name, TEAM_NAME='A TEAM') for p, his in ((games[n], v) for n, v in scores.items())}
+        return who.ask(12, 1, ('ATRB', {'OT': '0'}), ('FNSH', 1), ('GRID', number), ('GTYP', kind), ('PRCS', 1),
+                       ('RPRT', ('by number', *sum(((int(k), [('RPRT', v)]) for k, v in all.items()), ()))))[0]
+
+    try:
+        ann, ben = Game('Ann', title=NHL11), Game('Ben', title=NHL11)
+        games = {'ann': ann, 'ben': ben}
+        r = ann.ask(9, 4, ('LANG', 0), ('LSID', ('SOME_TEXT',)))
+        check('nhl11: a text that is not there is empty, and not an error', r[0] == 0 and r[1]['SMAP'] == {'SOME_TEXT': ''}, r)
+        r = ann.ask(9, 10, ('KEY', 'FirstTimeFlag'), ('UID', 0))
+        check('nhl11: a setting he has not saved yet is as for a new player', r[0] == 0 and r[1]['DATA'] == '0', r)
+        r = ann.ask(0x7802, 13, ('LTYP', 1), ('ULST', ([('ID', 0), ('NAME', 'Ben')], [('ID', 0), ('NAME', 'Nobody')])))
+        check('nhl11: a player by his name', r[0] == 0 and [u['USER']['ID'] for u in r[1]['ULST']] == [ben.id], r)
+        ann.look(OSDK_gameMode='1')
+        ben.look(OSDK_gameMode='1')
+        host, t = ann, ann.told(4, 20)
+        if not t:
+            host, t = ben, ben.told(4, 20)
+        check('nhl11: two who search get a match, and its team sizes are no number', t and 'TCAP' not in t['GAME'], t)
+        game = ann.ask(4, 1, ('GSET', 0x2F), ('GVER', 'v1'), ('PCAP', (2, 0)))[1]['GID']
+        ann.ask(4, 15, ('GID', game), ('XSES', 'x'))
+        ann.ask(4, 3, ('GID', game), ('GSTA', 130))
+        ben.ask(4, 9, ('GID', game))
+        ann.ask(4, 3, ('GID', game), ('GSTA', 131))
+        ann.news.clear()
+        his = {'ann': {'SCORE': 2, 'SHOTS': '10', 'PASSCOMP': '5', 'PASSCHANCE': '47', 'QUIT': '0'}, 'ben': {'SCORE': 1, 'SHOTS': '8', 'QUIT': '0'}}
+        e = report(ann, game, **his)
+        r = ann.told(12, 114)
+        check('nhl11: the game hears that its result is in', e == 0 and r and r['GRID'] == game and r['FNL'] == 1, (e, r))
+        report(ann, game, **his)
+        report(ben, game, **his)
+        ben.ask(4, 11, ('GID', game), ('PID', ben.id), ('REAS', 6))
+        names = [c['NAME'] for c in ann.ask(7, 4, ('NAME', 'playerstats'))[1]['STAT']]
+        own = lambda who: dict(zip(names, who.ask(7, 5, ('EID', (who.id,)), ('NAME', 'playerstats'))[1]['KSSV']['No_Scope_Defined']['STAT'][0]['STAT']))
+        a, b = own(ann), own(ben)
+        check('nhl11: won, once, with what he did', [a[k] for k in ('GAMES', 'WINS', 'GF', 'GA', 'SHOTS', 'SHOTPCT', 'PASSPCT')] == ['1', '1', '2', '1', '10', '20%', '11%'], a)
+        check('nhl11: and lost', [b[k] for k in ('GAMES', 'WINS', 'LOSSES', 'QUITS', 'GF', 'GA')] == ['1', '0', '1', '0', '1', '2'], b)
+        r = ann.ask(7, 12, ('COUN', 10), ('NAME', 'LB_WINS'), ('STRT', 1))[1]['LDLS']
+        check('nhl11: a leaderboard', [x['ENAM'] for x in r] == ['Ann', 'Ben'], r)
+        c = ann.ask(7, 10, ('LBID', 0), ('NAME', 'LB_WINS'))[1]['LIST']
+        by = {x['META'].split('|')[5]: v for x, v in zip(c, r[0]['STAT'])}
+        check('nhl11: with what the card beside it shows', len(c) == len(r[0]['STAT']) and [by[k] for k in '12345678'] == ['1', 'Ann', '2', '2', '1', '0', '0', '0'], (c, r))
+        r = ann.ask(0x7802, 13, ('LTYP', 1), ('ULST', ([('ID', 0), ('NAME', 'Ann')], [('ID', 0), ('NAME', 'Ben')])))[1]['ULST']
+        r = {u['USER']['NAME']: {k & 0xFFFF: v for k, v in u['EDAT']['DMAP'].items() if k >> 16 == 7} for u in r}
+        check('nhl11: and what stands beside his name', r == {'Ann': {2: 1, 3: 0, 8: 1, 11: 2, 12: 0}, 'Ben': {2: 0, 3: 1, 8: 2, 11: 1, 12: 0}}, r)
+        ann.look(OSDK_gameMode='2')
+        ben.look(OSDK_gameMode='2')
+        game = ann.ask(4, 1, ('ATTR', {'OSDK_gameMode': '2'}), ('GSET', 0x2F), ('GVER', 'v1'), ('PCAP', (2, 0)))[1]['GID']
+        ann.ask(4, 15, ('GID', game), ('XSES', 'x'))
+        ann.ask(4, 3, ('GID', game), ('GSTA', 130))
+        ben.ask(4, 9, ('GID', game))
+        ann.ask(4, 3, ('GID', game), ('GSTA', 131))
+        ben.ask(4, 11, ('GID', game), ('PID', ben.id), ('REAS', 6))
+        columns = [c['NAME'] for c in ann.ask(7, 4, ('NAME', 'shootout'))[1]['STAT']]
+        so = dict(zip(columns, ben.ask(7, 5, ('EID', (ben.id,)), ('NAME', 'shootout'))[1]['KSSV']['No_Scope_Defined']['STAT'][0]['STAT']))
+        check('nhl11: who leaves a shootout has lost a shootout, and no game', (so['SOLOSSES'], so['SOQUITS']) == ('1', '1') and own(ben)['LOSSES'] == '1', (so, own(ben)))
+        ann.ask(4, 11, ('GID', game), ('PID', ann.id), ('REAS', 6))
+        # who quits is told of by the other before he can say it, and then says that he has won
+        ann.look(OSDK_gameMode='1')
+        ben.look(OSDK_gameMode='1')
+        game = ann.ask(4, 1, ('ATTR', {'OSDK_gameMode': '1'}), ('GSET', 0x2F), ('GVER', 'v1'), ('PCAP', (2, 0)))[1]['GID']
+        ann.ask(4, 15, ('GID', game), ('XSES', 'x'))
+        ann.ask(4, 3, ('GID', game), ('GSTA', 130))
+        ben.ask(4, 9, ('GID', game))
+        ann.ask(4, 3, ('GID', game), ('GSTA', 131))
+        a, b = own(ann), own(ben)
+        ann.ask(4, 3, ('GID', game), ('GSTA', 4))
+        report(ann, game, ann={'SCORE': 3, 'QUIT': '0'}, ben={'SCORE': 0, 'QUIT': '1'})
+        ann.ask(4, 11, ('GID', game), ('PID', ann.id), ('REAS', 6))
+        report(ben, game, ann={'SCORE': 0, 'QUIT': '0', 'DISC': '1'}, ben={'SCORE': 3, 'QUIT': '0'})
+        more = lambda new, old: [int(new[k]) - int(old[k]) for k in ('GAMES', 'WINS', 'LOSSES', 'QUITS')]
+        a, b = more(own(ann), a), more(own(ben), b)
+        check('nhl11: who quits has lost, whatever he says when the other has told of it', (a, b) == ([1, 1, 0, 0], [1, 0, 1, 1]), (a, b))
+        # a session among friends (nobody has a public place), and then made public
+        game = ann.ask(4, 1, ('ATTR', {'OSDK_gameMode': '1'}), ('GSET', 4), ('GVER', 'v1'), ('PCAP', (0, 2)), ('SLOT', 1))[1]['GID']
+        ann.ask(4, 15, ('GID', game), ('XSES', 'x'))
+        ann.ask(4, 3, ('GID', game), ('GSTA', 130))
+        ann.ask(4, 5, ('GID', game), ('PCAP', (1, 1)))
+        ann.ask(4, 4, ('GID', game), ('GSET', 15))
+        ben.news.clear()
+        ben.look(OSDK_gameMode='1')
+        t = ben.told(4, 20)
+        check('nhl11: a session that was made public is found', t and t['GAME']['GID'] == game, t)
+        ben.news.clear()
+        ann.ask(4, 11, ('GID', game), ('PID', ann.id), ('REAS', 6))
+        t = ben.told(4, 40, want=lambda b: b['PID'] == ben.id)
+        check('nhl11: when the one who opened it goes, the other hears that he is out too', t and (t['GID'], t['PID'], t['REAS']) == (game, ben.id, 5), t)
     finally:
         if server.poll() is None:
             stop(server)
